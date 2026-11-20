@@ -599,6 +599,123 @@ def _optimize_ei_tabpfn_with_scipy(
     return torch.as_tensor(best_x, dtype=dtype, device=device).unsqueeze(0), float(best_ei)
 
 
+def _optimize_ei_tabpfn_mixed(
+    *,
+    regressor: Any,
+    cont_bounds: torch.Tensor,
+    cat_class_sizes: List[int],
+    best_f_signed: float,
+    sign: float,
+    sobol: SobolEngine,
+    dtype: torch.dtype,
+    device: torch.device,
+    x_scaler: Optional[Any] = None,
+    n_inits_per_combo: int = 2,
+    af_optimizer_method: str = "L-BFGS-B",
+    af_optimizer_options: Optional[Dict[str, Any]] = None,
+    fd_eps_frac: float = 1e-3,
+) -> Tuple[torch.Tensor, float]:
+    """
+    Continuous EI for TabPFN on mixed spaces: enumerate categorical combos,
+    locally optimize only continuous vars with batched forward-difference grads.
+    Buckling: 2×4×3=24 combos × n_inits_per_combo (default 2 → 48 short L-BFGS runs).
+    """
+    if minimize is None:
+        raise ImportError("scipy.optimize.minimize is required for continuous TabPFN EI")
+
+    n_cont = cont_bounds.shape[1]
+    n_combos = 1
+    for s in cat_class_sizes:
+        n_combos *= int(s)
+    scipy_bounds_cont = [
+        (float(cont_bounds[0, i].cpu().item()), float(cont_bounds[1, i].cpu().item()))
+        for i in range(n_cont)
+    ]
+    span = (cont_bounds[1] - cont_bounds[0]).detach().cpu().numpy().astype(np.float64)
+    eps = np.maximum(span * float(fd_eps_frac), 1e-8)
+
+    combo_onehots: List[torch.Tensor] = []
+    for combo_idx in range(n_combos):
+        indices = []
+        k = combo_idx
+        for size in reversed(cat_class_sizes):
+            indices.append(k % size)
+            k //= size
+        indices = list(reversed(indices))
+        parts = []
+        for group_idx, size in enumerate(cat_class_sizes):
+            row = torch.zeros(size, dtype=dtype, device=device)
+            row[indices[group_idx]] = 1.0
+            parts.append(row)
+        combo_onehots.append(torch.cat(parts))
+
+    def _ei_for_cont(c_np: np.ndarray, combo_idx: int) -> float:
+        c_t = torch.as_tensor(c_np, dtype=dtype, device=device).reshape(1, -1)
+        x = torch.cat([c_t, combo_onehots[combo_idx].unsqueeze(0)], dim=1)
+        X_m = x_scaler.transform(x) if x_scaler is not None else x
+        mean_s, std_s = _predict_tabpfn_signed_mean_std(
+            regressor=regressor,
+            X_np=X_m.detach().cpu().numpy(),
+            device=device,
+            dtype=dtype,
+        )
+        return float(_compute_ei(mean_s, std_s, best_f_signed).detach().cpu().item())
+
+    def neg_ei_fd(c_np: np.ndarray, combo_idx: int) -> Tuple[float, np.ndarray]:
+        c_np = np.asarray(c_np, dtype=np.float64).reshape(-1)
+        rows = np.empty((n_cont + 1, n_cont), dtype=np.float64)
+        rows[0] = c_np
+        for i in range(n_cont):
+            rows[i + 1] = c_np
+            rows[i + 1, i] = min(scipy_bounds_cont[i][1], c_np[i] + eps[i])
+        eis = np.array([_ei_for_cont(rows[j], combo_idx) for j in range(n_cont + 1)])
+        ei0 = float(eis[0])
+        if not np.isfinite(ei0):
+            return 1e9, np.zeros(n_cont, dtype=np.float64)
+        grad = np.zeros(n_cont, dtype=np.float64)
+        for i in range(n_cont):
+            denom = rows[i + 1, i] - c_np[i]
+            if denom <= 0 or not np.isfinite(eis[i + 1]):
+                continue
+            grad[i] = (float(eis[i + 1]) - ei0) / denom
+        return -ei0, -grad
+
+    options = dict(af_optimizer_options or {"maxiter": 15, "disp": False})
+    options["maxiter"] = min(int(options.get("maxiter", 15) or 15), 15)
+    options["disp"] = False
+    best_x_full: Optional[torch.Tensor] = None
+    best_ei = -np.inf
+    lb = cont_bounds[0].to(device=device, dtype=dtype)
+    ub = cont_bounds[1].to(device=device, dtype=dtype)
+    n_inits = max(1, int(n_inits_per_combo))
+    for combo_idx in range(n_combos):
+        for _ in range(n_inits):
+            c0 = sobol.draw(1).to(dtype=dtype, device=device).squeeze(0)[:n_cont]
+            c0 = (lb + (ub - lb) * c0).detach().cpu().numpy()
+            res = minimize(
+                lambda c, ci=combo_idx: neg_ei_fd(c, ci),
+                c0,
+                method=af_optimizer_method,
+                jac=True,
+                bounds=scipy_bounds_cont,
+                options=options,
+            )
+            if not np.isfinite(res.fun):
+                continue
+            ei_val = -float(res.fun)
+            if ei_val > best_ei:
+                best_ei = ei_val
+                c_t = torch.as_tensor(res.x, dtype=dtype, device=device)
+                best_x_full = torch.cat([c_t, combo_onehots[combo_idx]]).unsqueeze(0)
+    if best_x_full is None:
+        c_mid = (cont_bounds[0] + cont_bounds[1]) / 2
+        best_x_full = torch.cat(
+            [c_mid.to(device=device, dtype=dtype), combo_onehots[0]]
+        ).unsqueeze(0)
+        best_ei = _ei_for_cont(c_mid.detach().cpu().numpy(), 0)
+    return best_x_full, float(best_ei)
+
+
 def _optimize_ei_mixed_categorical(
     model: Any,
     cont_bounds: torch.Tensor,
@@ -1161,6 +1278,8 @@ def run_BO_pfn(
     standardize_y: bool = True,
     x_standardize_method: int = 2,
     cont_cols: Optional[List[int]] = None,
+    cat_class_sizes: Optional[List[int]] = None,
+    cont_bounds: Optional[torch.Tensor] = None,
     af_optimizer_method: str = "L-BFGS-B",
     af_optimizer_kwargs: Optional[Dict[str, Any]] = None,
     optimizer_kwargs: Optional[Dict[str, Any]] = None,
@@ -1171,6 +1290,8 @@ def run_BO_pfn(
     If gi_pfn is True this raises. Default (pfn_optimize_af=False): TabPFNRegressor
     plus 5,000 Sobol candidates (paper T0). If pfn_optimize_af=True and acquisition
     is EI: continuous multi-start EI (crossover cell T1) with finite-difference grads.
+    For mixed categorical (pass cat_class_sizes + cont_bounds): T0 uses valid one-hot
+    Sobol candidates; T1 enumerates cat combos and optimizes continuous vars only.
     """
     device = torch.device(gp_device)
     dtype = gp_dtype
@@ -1270,21 +1391,39 @@ def run_BO_pfn(
             regressor.fit(X_train_np, y_train_signed_np)
 
             if acquisition.upper() == "EI" and pfn_optimize_af:
-                # Screen like Sobol AF (n_AF_sample), refine top n_AF_opt starts.
-                x_next_raw, af_val = _optimize_ei_tabpfn_with_scipy(
-                    regressor=regressor,
-                    bounds=bounds_dev,
-                    n_starts=n_AF_sample if n_AF_sample else 5000,
-                    best_f_signed=best_f_signed_for_af,
-                    sign=sign,
-                    sobol=sobol,
-                    dtype=dtype,
-                    device=device,
-                    x_scaler=x_scaler,
-                    af_optimizer_method=af_optimizer_method,
-                    af_optimizer_options=af_optimizer_options,
-                    top_k_optimize=int(n_AF_opt) if n_AF_opt else 16,
-                )
+                if cat_class_sizes is not None and cont_bounds is not None:
+                    # Mixed: enumerate cats, FD-optimize continuous only.
+                    # n_inits_per_combo kept small (2): 24 combos × 2 = 48 for buckling.
+                    x_next_raw, af_val = _optimize_ei_tabpfn_mixed(
+                        regressor=regressor,
+                        cont_bounds=cont_bounds.to(device=device, dtype=dtype),
+                        cat_class_sizes=cat_class_sizes,
+                        best_f_signed=best_f_signed_for_af,
+                        sign=sign,
+                        sobol=sobol,
+                        dtype=dtype,
+                        device=device,
+                        x_scaler=x_scaler,
+                        n_inits_per_combo=max(1, min(2, int(n_AF_opt) if n_AF_opt else 2)),
+                        af_optimizer_method=af_optimizer_method,
+                        af_optimizer_options=af_optimizer_options,
+                    )
+                else:
+                    # Screen like Sobol AF (n_AF_sample), refine top n_AF_opt starts.
+                    x_next_raw, af_val = _optimize_ei_tabpfn_with_scipy(
+                        regressor=regressor,
+                        bounds=bounds_dev,
+                        n_starts=n_AF_sample if n_AF_sample else 5000,
+                        best_f_signed=best_f_signed_for_af,
+                        sign=sign,
+                        sobol=sobol,
+                        dtype=dtype,
+                        device=device,
+                        x_scaler=x_scaler,
+                        af_optimizer_method=af_optimizer_method,
+                        af_optimizer_options=af_optimizer_options,
+                        top_k_optimize=int(n_AF_opt) if n_AF_opt else 16,
+                    )
                 mean_signed_std, _std_at_x = _predict_tabpfn_signed_mean_std(
                     regressor=regressor,
                     X_np=(
@@ -1300,13 +1439,23 @@ def run_BO_pfn(
                 )
                 idx = 0
             else:
-                X_cand_raw = _sample_sobol_in_bounds(
-                    n=n_cand,
-                    bounds=bounds_dev,
-                    sobol=sobol,
-                    dtype=dtype,
-                    device=device,
-                )
+                if cat_class_sizes is not None and cont_bounds is not None:
+                    X_cand_raw = _sample_mixed_categorical_candidates(
+                        n_cand,
+                        cont_bounds.to(device=device, dtype=dtype),
+                        cat_class_sizes,
+                        sobol,
+                        dtype,
+                        device,
+                    )
+                else:
+                    X_cand_raw = _sample_sobol_in_bounds(
+                        n=n_cand,
+                        bounds=bounds_dev,
+                        sobol=sobol,
+                        dtype=dtype,
+                        device=device,
+                    )
                 X_cand = (
                     x_scaler.transform(X_cand_raw)
                     if x_scaler is not None

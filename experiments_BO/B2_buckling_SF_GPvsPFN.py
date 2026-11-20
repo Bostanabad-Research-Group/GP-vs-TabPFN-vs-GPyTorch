@@ -322,6 +322,8 @@ def buckling_SF_GPvsPFN_BO(
                 standardize_y=standardize_y,
                 x_standardize_method=x_standardize_method,
                 cont_cols=cont_cols,
+                cat_class_sizes=buckling_cat_class_sizes,
+                cont_bounds=cont_bounds,
                 optimizer_kwargs=optimizer_kwargs,
             )
         else:
