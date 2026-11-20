@@ -50,6 +50,7 @@ def buckling_SF_GPvsPFN_BO(
     minimization_problem: bool = False,  # Buckling: maximize objective
     acquisition: str = defaults.BO_ACQUISITION,
     gp_optimize_af: bool = defaults.GP_OPTIMIZE_AF,
+    pfn_optimize_af: bool = False,
     n_AF_opt: int = defaults.BO_N_AF_OPT,
     n_AF_sample: int = defaults.BO_N_AF_SAMPLE,
     max_iter: int = defaults.BO_MAX_ITER,
@@ -218,6 +219,7 @@ def buckling_SF_GPvsPFN_BO(
         "convergence_patience": convergence_patience,
         "acquisition": acquisition,
         "gp_optimize_af": gp_optimize_af,
+        "pfn_optimize_af": pfn_optimize_af,
         "n_AF_opt": n_AF_opt,
         "n_AF_sample": n_AF_sample,
         "max_iter": max_iter,
@@ -302,6 +304,8 @@ def buckling_SF_GPvsPFN_BO(
                 minimization_problem=minimization_problem,
                 acquisition=acquisition,
                 n_AF_sample=n_AF_sample,
+                n_AF_opt=n_AF_opt,
+                pfn_optimize_af=pfn_optimize_af,
                 max_iter=max_iter,
                 patience_no_improve=patience_no_improve,
                 run_seed=run_seed,
@@ -318,6 +322,7 @@ def buckling_SF_GPvsPFN_BO(
                 standardize_y=standardize_y,
                 x_standardize_method=x_standardize_method,
                 cont_cols=cont_cols,
+                optimizer_kwargs=optimizer_kwargs,
             )
         else:
             raise ValueError(f"Unsupported run_models='{run_models}'. Expected None, 'gp', or 'pfn'.")

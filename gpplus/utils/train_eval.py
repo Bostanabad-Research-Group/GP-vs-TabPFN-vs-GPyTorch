@@ -386,6 +386,20 @@ def train_eval_gp(
     )
     trainer.loss_type = loss_type
 
+    # Preserve the caller's RNG stream across train + predict.
+    # GPTrainer.train() and the post-train predict path both call torch.manual_seed(seed)
+    # for series/parallel parity. That reset was leaking into Bayesian optimization:
+    # BO observation noise is drawn from the global RNG after each refit, so reseeding
+    # here changed the first BO query noise vs the archived paper trajectories (which
+    # continue the pre-train stream, e.g. the 51st draw after seed+init design noise).
+    _caller_rng_state = torch.get_rng_state()
+    _caller_cuda_rng_state = None
+    if torch.cuda.is_available():
+        try:
+            _caller_cuda_rng_state = torch.cuda.get_rng_state_all()
+        except Exception:  # noqa: BLE001
+            _caller_cuda_rng_state = None
+
     # Training (use trainer's full_train_time for training_time when available)
     train_results = trainer.train()
     training_time = float(getattr(trainer, "full_train_time", 0.0) or 0.0)
@@ -420,6 +434,14 @@ def train_eval_gp(
     t_pred_start = time.time()
     y_pred, _, _, output_std = evaluate_gp_model(model, X_test)
     prediction_time = time.time() - t_pred_start
+
+    # Restore caller RNG so downstream code (e.g. BO objective noise) is unaffected.
+    try:
+        torch.set_rng_state(_caller_rng_state)
+        if _caller_cuda_rng_state is not None:
+            torch.cuda.set_rng_state_all(_caller_cuda_rng_state)
+    except Exception:  # noqa: BLE001
+        pass
 
     # Check for NaN/Inf in model outputs before denormalization
     if torch.any(~torch.isfinite(y_pred)):

@@ -498,6 +498,106 @@ def _optimize_ei_with_scipy(
     return torch.as_tensor(best_x, dtype=dtype, device=device).unsqueeze(0), best_ei
 
 
+def _optimize_ei_tabpfn_with_scipy(
+    *,
+    regressor: Any,
+    bounds: torch.Tensor,
+    n_starts: int,
+    best_f_signed: float,
+    sign: float,
+    sobol: SobolEngine,
+    dtype: torch.dtype,
+    device: torch.device,
+    x_scaler: Optional[Any] = None,
+    af_optimizer_method: str = "L-BFGS-B",
+    af_optimizer_options: Optional[Dict[str, Any]] = None,
+    top_k_optimize: int = 16,
+    fd_eps_frac: float = 1e-4,
+) -> Tuple[torch.Tensor, float]:
+    """
+    Continuous EI for TabPFN via multi-start L-BFGS with finite-difference grads.
+
+    TabPFNRegressor is not autograd-friendly, so ∂EI/∂x is approximated by central
+    differences in raw input space. Starts: n_starts Sobol points; only the top_k
+    by batch EI are locally optimized (keeps T1 wall time tractable vs optimizing all).
+    """
+    if minimize is None:
+        raise ImportError("scipy.optimize.minimize is required for continuous TabPFN EI")
+
+    d = bounds.shape[1]
+    X_starts = _sample_sobol_in_bounds(n_starts, bounds, sobol, dtype, device)
+    scipy_bounds = [
+        (float(bounds[0, i].cpu().item()), float(bounds[1, i].cpu().item()))
+        for i in range(d)
+    ]
+    span = (bounds[1] - bounds[0]).detach().cpu().numpy().astype(np.float64)
+    eps = np.maximum(span * float(fd_eps_frac), 1e-8)
+
+    def _ei_np(X_raw_np: np.ndarray) -> np.ndarray:
+        X_t = torch.as_tensor(X_raw_np, dtype=dtype, device=device)
+        if X_t.ndim == 1:
+            X_t = X_t.unsqueeze(0)
+        X_m = x_scaler.transform(X_t) if x_scaler is not None else X_t
+        mean_s, std_s = _predict_tabpfn_signed_mean_std(
+            regressor=regressor,
+            X_np=X_m.detach().cpu().numpy(),
+            device=device,
+            dtype=dtype,
+        )
+        return _compute_ei(mean_s, std_s, best_f_signed).detach().cpu().numpy()
+
+    with torch.no_grad():
+        ei_starts = torch.as_tensor(_ei_np(X_starts.cpu().numpy()), dtype=dtype, device=device)
+    k = max(1, min(int(top_k_optimize), int(n_starts), int(ei_starts.numel())))
+    topk_idx = torch.topk(ei_starts, k).indices.cpu().tolist()
+
+    def neg_ei_with_fd(x_np: np.ndarray) -> Tuple[float, np.ndarray]:
+        x_np = np.asarray(x_np, dtype=np.float64).reshape(-1)
+        ei0 = float(_ei_np(x_np[None, :])[0])
+        if not np.isfinite(ei0):
+            return 1e9, np.zeros_like(x_np)
+        grad = np.zeros_like(x_np)
+        for i in range(d):
+            xp = x_np.copy()
+            xm = x_np.copy()
+            xp[i] = min(scipy_bounds[i][1], xp[i] + eps[i])
+            xm[i] = max(scipy_bounds[i][0], xm[i] - eps[i])
+            denom = xp[i] - xm[i]
+            if denom <= 0:
+                continue
+            eip = float(_ei_np(xp[None, :])[0])
+            eim = float(_ei_np(xm[None, :])[0])
+            if np.isfinite(eip) and np.isfinite(eim):
+                grad[i] = (eip - eim) / denom
+        return -ei0, -grad
+
+    options = dict(af_optimizer_options or {"maxiter": 50, "disp": False})
+    best_x = None
+    best_ei = -np.inf
+    X_starts_np = X_starts.detach().cpu().numpy()
+    for idx in topk_idx:
+        x0 = X_starts_np[idx]
+        res = minimize(
+            neg_ei_with_fd,
+            x0,
+            method=af_optimizer_method,
+            jac=True,
+            bounds=scipy_bounds,
+            options=options,
+        )
+        if not res.success:
+            continue
+        ei_val = -float(res.fun)
+        if ei_val > best_ei:
+            best_ei = ei_val
+            best_x = np.asarray(res.x, dtype=np.float64)
+    if best_x is None:
+        idx = int(torch.argmax(ei_starts).item())
+        best_x = X_starts_np[idx]
+        best_ei = float(ei_starts[idx].item())
+    return torch.as_tensor(best_x, dtype=dtype, device=device).unsqueeze(0), float(best_ei)
+
+
 def _optimize_ei_mixed_categorical(
     model: Any,
     cont_bounds: torch.Tensor,
@@ -1041,6 +1141,8 @@ def run_BO_pfn(
     minimization_problem: bool = False,
     acquisition: AcquisitionType = "EI",
     n_AF_sample: int = 5000,
+    n_AF_opt: int = 64,
+    pfn_optimize_af: bool = False,
     max_iter: int = 30,
     patience_no_improve: int = 10,
     run_seed: int = 42,
@@ -1058,12 +1160,16 @@ def run_BO_pfn(
     standardize_y: bool = True,
     x_standardize_method: int = 2,
     cont_cols: Optional[List[int]] = None,
+    af_optimizer_method: str = "L-BFGS-B",
+    af_optimizer_kwargs: Optional[Dict[str, Any]] = None,
+    optimizer_kwargs: Optional[Dict[str, Any]] = None,
 ) -> run_BO_Result:
     """
     Run one BO loop with a PFN surrogate.
 
-    If gi_pfn is True this raises. The paper uses vanilla TabPFN
-    (gi_pfn=False): TabPFNRegressor plus 5,000 Sobol candidates.
+    If gi_pfn is True this raises. Default (pfn_optimize_af=False): TabPFNRegressor
+    plus 5,000 Sobol candidates (paper T0). If pfn_optimize_af=True and acquisition
+    is EI: continuous multi-start EI (crossover cell T1) with finite-difference grads.
     """
     device = torch.device(gp_device)
     dtype = gp_dtype
@@ -1121,6 +1227,10 @@ def run_BO_pfn(
     no_improve = 0
 
     bounds_dev = bounds.to(device=device, dtype=dtype)
+    af_optimizer_options = _resolve_af_optimizer_options(
+        optimizer_kwargs=optimizer_kwargs,
+        af_optimizer_kwargs=af_optimizer_kwargs,
+    )
 
     if gi_pfn:
         raise RuntimeError(
@@ -1128,7 +1238,7 @@ def run_BO_pfn(
             "Use gi_pfn=False, which is the paper setting."
         )
     else:
-        # --- Vanilla PFN path: TabPFNRegressor (Sklearn) + 5k Sobol ---
+        # --- Vanilla PFN path: TabPFNRegressor (Sklearn) + Sobol or continuous EI ---
         if SklearnTabPFNRegressor is None:
             raise ImportError(
                 "gi_pfn=False requires tabpfn package. Install with: pip install tabpfn"
@@ -1154,53 +1264,81 @@ def run_BO_pfn(
                 raise ValueError(f"Unsupported acquisition function for PFN: {acquisition}")
 
             t_af = time.perf_counter()
-            X_cand_raw = _sample_sobol_in_bounds(
-                n=n_cand,
-                bounds=bounds_dev,
-                sobol=sobol,
-                dtype=dtype,
-                device=device,
-            )
-            # Standardize train and candidate inputs for PFN.
-            X_cand = (
-                x_scaler.transform(X_cand_raw)
-                if x_scaler is not None
-                else X_cand_raw
-            )
-
-            # TabPFNRegressor fit/predict: fit on train, predict on candidates
             X_train_np = X_train.cpu().numpy()
             y_train_signed_np = (sign * y_train).cpu().numpy()
-            X_cand_np = X_cand.cpu().numpy()
-
             regressor.fit(X_train_np, y_train_signed_np)
-            mean_signed_std, std_signed_std = _predict_tabpfn_signed_mean_std(
-                regressor=regressor,
-                X_np=X_cand_np,
-                device=device,
-                dtype=dtype,
-            )
-            if acquisition.upper() == "EI":
-                acq_vals = _compute_ei(
-                    mean_signed_std,
-                    std_signed_std,
-                    best_f_signed=best_f_signed_for_af,
-                )
-            elif acquisition.upper() == "TS":
-                acq_vals = _compute_ts_samples(mean_signed_std, std_signed_std)
-            else:
-                raise ValueError(f"Unsupported acquisition function for PFN: {acquisition}")
 
-            idx = int(torch.argmax(acq_vals).item())
-            af_val = float(acq_vals[idx].item())
-            x_next_raw = X_cand_raw[idx : idx + 1]
+            if acquisition.upper() == "EI" and pfn_optimize_af:
+                x_next_raw, af_val = _optimize_ei_tabpfn_with_scipy(
+                    regressor=regressor,
+                    bounds=bounds_dev,
+                    n_starts=n_AF_opt if n_AF_opt else 64,
+                    best_f_signed=best_f_signed_for_af,
+                    sign=sign,
+                    sobol=sobol,
+                    dtype=dtype,
+                    device=device,
+                    x_scaler=x_scaler,
+                    af_optimizer_method=af_optimizer_method,
+                    af_optimizer_options=af_optimizer_options,
+                )
+                mean_signed_std, _std_at_x = _predict_tabpfn_signed_mean_std(
+                    regressor=regressor,
+                    X_np=(
+                        x_scaler.transform(x_next_raw)
+                        if x_scaler is not None
+                        else x_next_raw
+                    )
+                    .detach()
+                    .cpu()
+                    .numpy(),
+                    device=device,
+                    dtype=dtype,
+                )
+                idx = 0
+            else:
+                X_cand_raw = _sample_sobol_in_bounds(
+                    n=n_cand,
+                    bounds=bounds_dev,
+                    sobol=sobol,
+                    dtype=dtype,
+                    device=device,
+                )
+                X_cand = (
+                    x_scaler.transform(X_cand_raw)
+                    if x_scaler is not None
+                    else X_cand_raw
+                )
+                X_cand_np = X_cand.cpu().numpy()
+                mean_signed_std, std_signed_std = _predict_tabpfn_signed_mean_std(
+                    regressor=regressor,
+                    X_np=X_cand_np,
+                    device=device,
+                    dtype=dtype,
+                )
+                if acquisition.upper() == "EI":
+                    acq_vals = _compute_ei(
+                        mean_signed_std,
+                        std_signed_std,
+                        best_f_signed=best_f_signed_for_af,
+                    )
+                elif acquisition.upper() == "TS":
+                    acq_vals = _compute_ts_samples(mean_signed_std, std_signed_std)
+                else:
+                    raise ValueError(
+                        f"Unsupported acquisition function for PFN: {acquisition}"
+                    )
+
+                idx = int(torch.argmax(acq_vals).item())
+                af_val = float(acq_vals[idx].item())
+                x_next_raw = X_cand_raw[idx : idx + 1]
             af_time_history.append(time.perf_counter() - t_af)
             train_time_history.append(0.0)
 
             x_chosen_history.append(x_next_raw.detach().cpu().clone())
-            af_value_history.append(af_val)
+            af_value_history.append(float(af_val))
             # Store PFN posterior-mean prediction at chosen point (signed, standardized).
-            pred_mean_signed_std = mean_signed_std[idx : idx + 1]
+            pred_mean_signed_std = mean_signed_std.reshape(-1)[idx : idx + 1]
             pred_mean_std = pred_mean_signed_std * sign
             if y_scaler is not None:
                 pred_mean_raw = y_scaler.inverse_transform(pred_mean_std.unsqueeze(1)).squeeze(1)
@@ -1210,11 +1348,12 @@ def run_BO_pfn(
 
             if verbose:
                 iter_idx = len(best_y_history)
+                af_mode = "cont" if (pfn_optimize_af and acquisition.upper() == "EI") else "sobol"
                 print(
                     f"  BO iter {iter_idx:02d} | "
                     f"best_y={best_y_history[-1]:.4f} | "
-                    f"af={af_val:.4f} | "
-                    f"train_s=0.0000 | af_s={af_time_history[-1]:.4f}"
+                    f"af={float(af_val):.4f} | "
+                    f"train_s=0.0000 | af_s={af_time_history[-1]:.4f} | mode={af_mode}"
                 )
                 print("  " + "-" * 70)
 
