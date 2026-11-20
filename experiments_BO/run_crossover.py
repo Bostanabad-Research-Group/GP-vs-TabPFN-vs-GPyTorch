@@ -68,6 +68,13 @@ def _parse() -> argparse.Namespace:
 
 def main() -> None:
     args = _parse()
+    import os
+    import warnings
+
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    warnings.filterwarnings("ignore", message=".*Deterministic behavior was enabled.*")
+    warnings.filterwarnings("ignore", message=".*cumsum_cuda_kernel does not have a deterministic.*")
+
     import run_BO
     import defaults
 
