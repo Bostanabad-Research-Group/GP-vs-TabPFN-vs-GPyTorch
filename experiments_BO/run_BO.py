@@ -517,9 +517,9 @@ def _optimize_ei_tabpfn_with_scipy(
     """
     Continuous EI for TabPFN via multi-start L-BFGS with finite-difference grads.
 
-    Screen n_starts Sobol candidates, then locally refine top_k by EI.
-    TabPFN is not autograd-friendly, so grads use batched forward differences
-    (one predict call per L-BFGS eval).
+    Mirrors GP `_optimize_ei_with_scipy`: Sobol multi-starts (typically n_AF_opt),
+    score EI with PFN μ/σ, refine top_k with L-BFGS. TabPFN is not autograd-
+    friendly, so grads use batched forward differences (one predict per eval).
     """
     if minimize is None:
         raise ImportError("scipy.optimize.minimize is required for continuous TabPFN EI")
@@ -1411,11 +1411,15 @@ def run_BO_pfn(
                         af_optimizer_options=af_optimizer_options,
                     )
                 else:
-                    # Screen like Sobol AF (n_AF_sample), refine top n_AF_opt starts.
+                    # Same budget as GP continuous AF: n_AF_opt Sobol multi-starts,
+                    # then L-BFGS on those starts (PFN μ/σ; FD grads). Do NOT screen
+                    # n_AF_sample=5k here — each TabPFN full predict is expensive and
+                    # that path never finishes even one BO iter on wing.
+                    n_opt = int(n_AF_opt) if n_AF_opt else 16
                     x_next_raw, af_val = _optimize_ei_tabpfn_with_scipy(
                         regressor=regressor,
                         bounds=bounds_dev,
-                        n_starts=n_AF_sample if n_AF_sample else 5000,
+                        n_starts=n_opt,
                         best_f_signed=best_f_signed_for_af,
                         sign=sign,
                         sobol=sobol,
@@ -1424,7 +1428,7 @@ def run_BO_pfn(
                         x_scaler=x_scaler,
                         af_optimizer_method=af_optimizer_method,
                         af_optimizer_options=af_optimizer_options,
-                        top_k_optimize=int(n_AF_opt) if n_AF_opt else 16,
+                        top_k_optimize=n_opt,
                     )
                 mean_signed_std, _std_at_x = _predict_tabpfn_signed_mean_std(
                     regressor=regressor,
