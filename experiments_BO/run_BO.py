@@ -512,14 +512,14 @@ def _optimize_ei_tabpfn_with_scipy(
     af_optimizer_method: str = "L-BFGS-B",
     af_optimizer_options: Optional[Dict[str, Any]] = None,
     top_k_optimize: int = 16,
-    fd_eps_frac: float = 1e-4,
+    fd_eps_frac: float = 1e-3,
 ) -> Tuple[torch.Tensor, float]:
     """
     Continuous EI for TabPFN via multi-start L-BFGS with finite-difference grads.
 
-    TabPFNRegressor is not autograd-friendly, so ∂EI/∂x is approximated by central
-    differences in raw input space. Starts: n_starts Sobol points; only the top_k
-    by batch EI are locally optimized (keeps T1 wall time tractable vs optimizing all).
+    Screen n_starts Sobol candidates, then locally refine top_k by EI.
+    TabPFN is not autograd-friendly, so grads use batched forward differences
+    (one predict call per L-BFGS eval).
     """
     if minimize is None:
         raise ImportError("scipy.optimize.minimize is required for continuous TabPFN EI")
@@ -553,25 +553,26 @@ def _optimize_ei_tabpfn_with_scipy(
 
     def neg_ei_with_fd(x_np: np.ndarray) -> Tuple[float, np.ndarray]:
         x_np = np.asarray(x_np, dtype=np.float64).reshape(-1)
-        ei0 = float(_ei_np(x_np[None, :])[0])
-        if not np.isfinite(ei0):
-            return 1e9, np.zeros_like(x_np)
-        grad = np.zeros_like(x_np)
+        rows = np.empty((d + 1, d), dtype=np.float64)
+        rows[0] = x_np
         for i in range(d):
-            xp = x_np.copy()
-            xm = x_np.copy()
-            xp[i] = min(scipy_bounds[i][1], xp[i] + eps[i])
-            xm[i] = max(scipy_bounds[i][0], xm[i] - eps[i])
-            denom = xp[i] - xm[i]
-            if denom <= 0:
+            rows[i + 1] = x_np
+            rows[i + 1, i] = min(scipy_bounds[i][1], x_np[i] + eps[i])
+        eis = _ei_np(rows)
+        ei0 = float(eis[0])
+        if not np.isfinite(ei0):
+            return 1e9, np.zeros(d, dtype=np.float64)
+        grad = np.zeros(d, dtype=np.float64)
+        for i in range(d):
+            denom = rows[i + 1, i] - x_np[i]
+            if denom <= 0 or not np.isfinite(eis[i + 1]):
                 continue
-            eip = float(_ei_np(xp[None, :])[0])
-            eim = float(_ei_np(xm[None, :])[0])
-            if np.isfinite(eip) and np.isfinite(eim):
-                grad[i] = (eip - eim) / denom
+            grad[i] = (float(eis[i + 1]) - ei0) / denom
         return -ei0, -grad
 
-    options = dict(af_optimizer_options or {"maxiter": 50, "disp": False})
+    options = dict(af_optimizer_options or {"maxiter": 15, "disp": False})
+    options["maxiter"] = min(int(options.get("maxiter", 15) or 15), 15)
+    options["disp"] = False
     best_x = None
     best_ei = -np.inf
     X_starts_np = X_starts.detach().cpu().numpy()
@@ -585,7 +586,7 @@ def _optimize_ei_tabpfn_with_scipy(
             bounds=scipy_bounds,
             options=options,
         )
-        if not res.success:
+        if not np.isfinite(res.fun):
             continue
         ei_val = -float(res.fun)
         if ei_val > best_ei:
@@ -1269,10 +1270,11 @@ def run_BO_pfn(
             regressor.fit(X_train_np, y_train_signed_np)
 
             if acquisition.upper() == "EI" and pfn_optimize_af:
+                # Screen like Sobol AF (n_AF_sample), refine top n_AF_opt starts.
                 x_next_raw, af_val = _optimize_ei_tabpfn_with_scipy(
                     regressor=regressor,
                     bounds=bounds_dev,
-                    n_starts=n_AF_opt if n_AF_opt else 64,
+                    n_starts=n_AF_sample if n_AF_sample else 5000,
                     best_f_signed=best_f_signed_for_af,
                     sign=sign,
                     sobol=sobol,
@@ -1281,6 +1283,7 @@ def run_BO_pfn(
                     x_scaler=x_scaler,
                     af_optimizer_method=af_optimizer_method,
                     af_optimizer_options=af_optimizer_options,
+                    top_k_optimize=int(n_AF_opt) if n_AF_opt else 16,
                 )
                 mean_signed_std, _std_at_x = _predict_tabpfn_signed_mean_std(
                     regressor=regressor,
