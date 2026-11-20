@@ -3,11 +3,12 @@
 Env (run with this interpreter):
   C:\\Users\\kianb\\anaconda3\\envs\\GPvPFN_Nov_26\\python.exe
 
-Cells (EXISTING flag gp_optimize_af only; no pfn_optimize_af):
-  G0  GP emu  + continuous AF   run_models=gp   gp_optimize_af=True
-  G1  GP emu  + 5k Sobol        run_models=gp   gp_optimize_af=False
-  T0  PFN emu + 5k Sobol        run_models=pfn  gp_optimize_af=False
-  T1  PFN emu + continuous AF   run_models=pfn  gp_optimize_af=True
+Cells (gp_optimize_af + pfn_optimize_af):
+  G0  GP emu  + continuous AF   run_models=gp   gp_optimize_af=True   pfn_optimize_af=False
+  G1  GP emu  + 5k Sobol        run_models=gp   gp_optimize_af=False  pfn_optimize_af=False
+  T0  PFN emu + 5k Sobol        run_models=pfn  gp_optimize_af=False  pfn_optimize_af=False
+  T1  PFN emu + continuous AF   run_models=pfn  gp_optimize_af=False  pfn_optimize_af=True
+      (PFN continuous AF reuses GP multi-start L-BFGS EI entrypoint on the PFN surrogate)
 
 Locked: n_AF_opt=16, num_runs=10, noise=0.08, acquisition=EI
 
@@ -33,31 +34,34 @@ from result_paths import new_results  # noqa: E402
 
 RESULTS = new_results("bo") / "crossover"
 
-# Exact cell wiring — existing flags only.
 CELLS = {
     "G0": {
         "run_models": "gp",
         "gp_optimize_af": True,
+        "pfn_optimize_af": False,
         "folder": "G0_gp_continuous",
         "desc": "GP emu + continuous AF",
     },
     "G1": {
         "run_models": "gp",
         "gp_optimize_af": False,
+        "pfn_optimize_af": False,
         "folder": "G1_gp_sobol5k",
         "desc": "GP emu + 5k Sobol AF",
     },
     "T0": {
         "run_models": "pfn",
         "gp_optimize_af": False,
+        "pfn_optimize_af": False,
         "folder": "T0_pfn_sobol5k",
         "desc": "PFN emu + 5k Sobol AF",
     },
     "T1": {
         "run_models": "pfn",
-        "gp_optimize_af": True,
+        "gp_optimize_af": False,
+        "pfn_optimize_af": True,
         "folder": "T1_pfn_continuous",
-        "desc": "PFN emu + continuous AF (same gp_optimize_af gate as GP)",
+        "desc": "PFN emu + continuous AF (pfn_optimize_af -> GP AF path on PFN)",
     },
 }
 
@@ -100,14 +104,21 @@ def _parse() -> argparse.Namespace:
 
 def _print_flag_table() -> None:
     print("=" * 70)
-    print("JMD crossover cell flags (existing gp_optimize_af only)")
+    print("JMD crossover cell flags")
     print("=" * 70)
-    print(f"{'cell':4s}  {'emu':3s}  {'gp_optimize_af':14s}  AF mode")
+    print(
+        f"{'cell':4s}  {'emu':3s}  {'gp_optimize_af':14s}  "
+        f"{'pfn_optimize_af':15s}  AF mode"
+    )
     for name, cfg in CELLS.items():
-        af = "continuous" if cfg["gp_optimize_af"] else "Sobol 5k"
+        if cfg["run_models"] == "gp":
+            af = "continuous" if cfg["gp_optimize_af"] else "Sobol 5k"
+        else:
+            af = "continuous" if cfg["pfn_optimize_af"] else "Sobol 5k"
         print(
             f"{name:4s}  {cfg['run_models']:3s}  "
-            f"{str(cfg['gp_optimize_af']):14s}  {af}  | {cfg['desc']}"
+            f"{str(cfg['gp_optimize_af']):14s}  "
+            f"{str(cfg['pfn_optimize_af']):15s}  {af}  | {cfg['desc']}"
         )
     print("locked: n_AF_opt=16  num_runs=10  noise=0.08  acquisition=EI")
     print("python:", sys.executable)
@@ -149,7 +160,8 @@ def main() -> None:
             print("START", label)
             print(
                 f"  run_models={cfg['run_models']}  "
-                f"gp_optimize_af={cfg['gp_optimize_af']}",
+                f"gp_optimize_af={cfg['gp_optimize_af']}  "
+                f"pfn_optimize_af={cfg['pfn_optimize_af']}",
                 flush=True,
             )
             print("=" * 70, flush=True)
@@ -161,6 +173,7 @@ def main() -> None:
                 save_path=str(save),
                 run_models=cfg["run_models"],
                 gp_optimize_af=cfg["gp_optimize_af"],
+                pfn_optimize_af=cfg["pfn_optimize_af"],
                 n_AF_opt=16,
                 n_AF_sample=defaults.BO_N_AF_SAMPLE,
                 max_iter=defaults.BO_MAX_ITER,
@@ -179,6 +192,7 @@ def main() -> None:
                 "noise": args.noise,
                 "run_models": cfg["run_models"],
                 "gp_optimize_af": cfg["gp_optimize_af"],
+                "pfn_optimize_af": cfg["pfn_optimize_af"],
                 "save": str(save),
             }
             try:
