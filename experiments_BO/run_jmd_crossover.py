@@ -12,7 +12,7 @@ Cells (gp_optimize_af + pfn_optimize_af):
 
 Locked: n_AF_opt=16, num_runs=10, noise=0.08, acquisition=EI
 
-Default order: T1, T0  (G0 skipped — already done; pass --cells to override)
+Default order: T1, T0, G1  (G0 skipped — already done; pass --cells to override)
 Results: results/bo_results/bo_new_results/crossover/<CELL>/...
 """
 from __future__ import annotations
@@ -92,7 +92,7 @@ def _parse() -> argparse.Namespace:
     p.add_argument(
         "--cells",
         nargs="+",
-        default=["T1", "T0"],  # G0 already done; G1 optional via --cells
+        default=["T1", "T0", "G1"],  # G0 already done
         choices=list(CELLS),
     )
     p.add_argument("--problems", nargs="*", default=None)
