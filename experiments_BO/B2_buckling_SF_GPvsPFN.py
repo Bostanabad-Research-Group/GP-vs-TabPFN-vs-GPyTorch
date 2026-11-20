@@ -305,7 +305,7 @@ def buckling_SF_GPvsPFN_BO(
                 acquisition=acquisition,
                 n_AF_sample=n_AF_sample,
                 n_AF_opt=n_AF_opt,
-                pfn_optimize_af=pfn_optimize_af,
+                gp_optimize_af=gp_optimize_af,
                 max_iter=max_iter,
                 patience_no_improve=patience_no_improve,
                 run_seed=run_seed,

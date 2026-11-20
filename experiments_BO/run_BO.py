@@ -1260,7 +1260,7 @@ def run_BO_pfn(
     acquisition: AcquisitionType = "EI",
     n_AF_sample: int = 5000,
     n_AF_opt: int = 64,
-    pfn_optimize_af: bool = False,
+    gp_optimize_af: bool = False,
     max_iter: int = 30,
     patience_no_improve: int = 10,
     run_seed: int = 42,
@@ -1287,11 +1287,11 @@ def run_BO_pfn(
     """
     Run one BO loop with a PFN surrogate.
 
-    If gi_pfn is True this raises. Default (pfn_optimize_af=False): TabPFNRegressor
-    plus 5,000 Sobol candidates (paper T0). If pfn_optimize_af=True and acquisition
-    is EI: continuous multi-start EI (crossover cell T1) with finite-difference grads.
-    For mixed categorical (pass cat_class_sizes + cont_bounds): T0 uses valid one-hot
-    Sobol candidates; T1 enumerates cat combos and optimizes continuous vars only.
+    AF mode uses the same flag as GP: gp_optimize_af.
+      False -> 5k Sobol candidates (T0).
+      True  -> continuous EI (T1), same entrypoint meaning as run_BO_gp.
+    Mixed categorical (cat_class_sizes + cont_bounds): Sobol uses valid one-hots;
+    continuous AF enumerates cat combos and optimizes continuous vars only.
     """
     device = torch.device(gp_device)
     dtype = gp_dtype
@@ -1390,7 +1390,7 @@ def run_BO_pfn(
             y_train_signed_np = (sign * y_train).cpu().numpy()
             regressor.fit(X_train_np, y_train_signed_np)
 
-            if acquisition.upper() == "EI" and pfn_optimize_af:
+            if acquisition.upper() == "EI" and gp_optimize_af:
                 if cat_class_sizes is not None and cont_bounds is not None:
                     # Mixed: enumerate cats, FD-optimize continuous only.
                     # n_inits_per_combo kept small (2): 24 combos × 2 = 48 for buckling.
@@ -1500,7 +1500,7 @@ def run_BO_pfn(
 
             if verbose:
                 iter_idx = len(best_y_history)
-                af_mode = "cont" if (pfn_optimize_af and acquisition.upper() == "EI") else "sobol"
+                af_mode = "cont" if (gp_optimize_af and acquisition.upper() == "EI") else "sobol"
                 print(
                     f"  BO iter {iter_idx:02d} | "
                     f"best_y={best_y_history[-1]:.4f} | "
