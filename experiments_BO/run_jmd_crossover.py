@@ -68,16 +68,17 @@ CELLS = {
 
 def _cases():
     from B1_wing_SF_GPvsPFN import wing_SF_GPvsPFN_BO
-    from B2_buckling_SF_GPvsPFN import buckling_SF_GPvsPFN_BO
     from B3_borehole_SF_GPvsPFN import borehole_SF_GPvsPFN_BO
     from B4_ackley_GPvsPFN import ackley_GPvsPFN_BO
     from B7_zakharov_GPvsPFN import zakharov_GPvsPFN_BO
     from B8_griewank_GPvsPFN import griewank_GPvsPFN_BO
     from B9_dixon_price_GPvsPFN import dixon_price_GPvsPFN_BO
 
+    # Buckling skipped for now: T1 continuous AF on mixed cats (24 combos ×
+    # L-BFGS + TabPFN FD) does not finish a single iter in practice.
+    # Re-enable later via B2_buckling_SF_GPvsPFN.buckling_SF_GPvsPFN_BO.
     return [
         ("wing", None, "B1_wing", wing_SF_GPvsPFN_BO),
-        ("buckling", None, "B2_buckling", buckling_SF_GPvsPFN_BO),
         ("borehole", None, "B3_borehole", borehole_SF_GPvsPFN_BO),
         ("ackley", 20, "B4_ackley", ackley_GPvsPFN_BO),
         ("griewank", 20, "B8_griewank", griewank_GPvsPFN_BO),
