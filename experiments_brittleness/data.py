@@ -20,7 +20,28 @@ from load_experimental_data import (  # noqa: E402
     generate_griewank_data,
     generate_mf_buckling_data_with_folds,
     generate_mf_wing_data,
+    generate_tabpfn_1d_chirp_data,
+    generate_tabpfn_1d_damped_sine_data,
+    generate_tabpfn_1d_discontinuity_data,
+    generate_tabpfn_1d_localized_bump_data,
+    generate_tabpfn_1d_triangle_wave_data,
 )
+
+# Paper Fig. 1 toys (same generators as experiments_regression/A22_regression_1D.py)
+ONEDIM_GENERATORS = {
+    "discontinuity": generate_tabpfn_1d_discontinuity_data,
+    "triangle_wave": generate_tabpfn_1d_triangle_wave_data,
+    "chirp": generate_tabpfn_1d_chirp_data,
+    "localized_bump": generate_tabpfn_1d_localized_bump_data,
+    "damped_sine": generate_tabpfn_1d_damped_sine_data,
+}
+ONEDIM_BOUNDS = {
+    "discontinuity": [-0.5, 0.5],
+    "triangle_wave": [-0.5, 0.5],
+    "chirp": [-0.5, 0.5],
+    "localized_bump": [-0.5, 0.5],
+    "damped_sine": [-0.5, 0.5],
+}
 
 
 @dataclass
@@ -140,6 +161,26 @@ def load_fold(
             n_test=num_test,
             dimensions=dimensions,
             x_bounds=[-600, 600],
+            train_noise=noise,
+            test_noise=noise,
+            noise_type=defaults.NOISE_TYPE,
+            seed=seed,
+        )
+        all_indices = torch.randperm(n_train_pool)
+        train_indices_2d = all_indices.reshape(num_runs_gen, train_per_run)
+        idx = train_indices_2d[seed_index]
+        return _standardize(
+            X_train_all[idx], X_test_all, y_train_all[idx], y_test_all
+        )
+
+    if problem in ONEDIM_GENERATORS:
+        # Fig. 1 toys: N = train_size * dimensions with dimensions=1 → N=train_size.
+        gen = ONEDIM_GENERATORS[problem]
+        bounds = ONEDIM_BOUNDS[problem]
+        X_train_all, y_train_all, X_test_all, y_test_all = gen(
+            n_train=n_train_pool,
+            n_test=num_test,
+            x_bounds=bounds,
             train_noise=noise,
             test_noise=noise,
             noise_type=defaults.NOISE_TYPE,

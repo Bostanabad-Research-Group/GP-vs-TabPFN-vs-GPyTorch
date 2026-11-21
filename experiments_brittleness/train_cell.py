@@ -38,38 +38,32 @@ def _noise_from_model(model) -> float | None:
     return None
 
 
-def _eval_metrics(model, fold, device: str) -> dict[str, float | None]:
-    """Test RRMSE / NIS for the current model state."""
-    from gpplus.training.eval2 import evaluate_gp_model
-    from gpplus.utils.metrics_functions import compute_metrics
-
-    model.eval()
-    X_test = fold.X_test.to(device)
-    y_test = fold.y_test.to(device)
-    try:
-        y_pred, _, _, output_std = evaluate_gp_model(model, X_test)
-        metrics = compute_metrics(
-            y_test,
-            y_pred,
-            output_std,
-            y_train_mean=fold.y_train_mean,
-            y_train_std=fold.y_train_std,
-        )
-        return {
-            "rrmse": float(metrics.get("RRMSE")) if metrics.get("RRMSE") is not None else None,
-            "nis": float(metrics.get("NIS")) if metrics.get("NIS") is not None else None,
-            "psd_ok": True,
-        }
-    except Exception as exc:  # noqa: BLE001
-        return {"rrmse": None, "nis": None, "psd_ok": False, "eval_error": str(exc)}
-
-
 def _extract_noise(params: dict | None) -> float | None:
+    """Pull nugget from FinalParameterStorageCallback-style dicts."""
     if not isinstance(params, dict):
         return None
+    # Prefer transformed noise; fall back to 10**raw_noise for log-likelihood.
+    for key in ("noise", "Noise", "noise_variance"):
+        if key in params and params[key] is not None:
+            try:
+                val = params[key]
+                if isinstance(val, (list, tuple)):
+                    return float(val[0])
+                return float(val)
+            except Exception:
+                pass
+    raw = params.get("raw_noise")
+    if raw is not None:
+        try:
+            r = float(raw[0]) if isinstance(raw, (list, tuple)) else float(raw)
+            # LogGaussianLikelihood: constrained raw is log10 variance.
+            if -10.0 <= r <= 2.0:
+                return float(10.0 ** r)
+        except Exception:
+            pass
     for key, val in params.items():
         kl = str(key).lower()
-        if "noise" not in kl:
+        if "noise" not in kl or val is None:
             continue
         try:
             if isinstance(val, (list, tuple)):
@@ -128,11 +122,15 @@ def _train_gpplus_cell(cell: Cell, fold, out_dir: Path) -> dict[str, Any]:
             loss = rec.get("loss", rec.get("best_loss", rec.get("nll")))
             final_p = rec.get("final_parameters") or rec.get("final") or {}
             init_p = rec.get("initial_parameters") or rec.get("initial") or {}
+            noise = _extract_noise(final_p)
+            if noise is None and isinstance(metrics, dict):
+                # Last resort for selected-best only; leave others null.
+                pass
             restarts.append(
                 {
                     "init_index": int(rec.get("init", rec.get("run", i + 1))),
                     "nll": float(loss) if loss is not None else None,
-                    "noise": _extract_noise(final_p),
+                    "noise": noise,
                     "noise_init": _extract_noise(init_p),
                     "psd_ok": True,
                     "rrmse": None,
@@ -158,6 +156,8 @@ def _train_gpplus_cell(cell: Cell, fold, out_dir: Path) -> dict[str, Any]:
             finite[best_i]["rrmse"] = best_restart["rrmse"]
             finite[best_i]["nis"] = best_restart["nis"]
             finite[best_i]["is_selected_best"] = True
+            if finite[best_i].get("noise") is None:
+                finite[best_i]["noise"] = best_restart["noise"]
 
     summary = summarize_restarts(restarts)
     summary.update(
@@ -209,33 +209,57 @@ def _train_gpytorch_cell(cell: Cell, fold, out_dir: Path) -> dict[str, Any]:
         device=device,
         y_train_mean=fold.y_train_mean if defaults.STANDARDIZE_Y else None,
         y_train_std=fold.y_train_std if defaults.STANDARDIZE_Y else None,
+        n_jobs=1,
     )
     wall = time.perf_counter() - t0
 
-    # gpytorch helper returns best-of-restarts metrics; per-init detail needs TRAINER_INFO-style
-    # extension — log selected best + note that full %fail needs per-init dump (TODO hook).
-    restarts = [
-        {
-            "init_index": "best_of_restarts",
-            "nll": metrics.get("NLL") or metrics.get("nll") or metrics.get("loss"),
-            "noise": metrics.get("noise"),
-            "psd_ok": True,
-            "rrmse": metrics.get("RRMSE"),
-            "nis": metrics.get("NIS"),
-            "is_selected_best": True,
-            "note": "Per-init dump for config A: extend gpytorch_train_eval or set TRAINER_INFO; summary uses best-of for now.",
-        }
-    ]
+    restarts: list[dict[str, Any]] = []
+    init_restarts = metrics.get("init_restarts") if isinstance(metrics, dict) else None
+    if isinstance(init_restarts, list) and init_restarts:
+        for r in init_restarts:
+            restarts.append(
+                {
+                    "init_index": r.get("init_index"),
+                    "nll": r.get("nll"),
+                    "noise": r.get("noise"),
+                    "psd_ok": bool(r.get("psd_ok", True)),
+                    "rrmse": None,
+                    "nis": None,
+                }
+            )
+    else:
+        # Fallback if older gpytorch helper without init_restarts.
+        restarts = [
+            {
+                "init_index": "best_of_restarts",
+                "nll": metrics.get("NLL") or metrics.get("nll") or metrics.get("loss"),
+                "noise": metrics.get("noise"),
+                "psd_ok": True,
+                "rrmse": metrics.get("RRMSE"),
+                "nis": metrics.get("NIS"),
+                "is_selected_best": True,
+                "note": "init_restarts missing; best-of only.",
+            }
+        ]
+
     summary = summarize_restarts(restarts)
     summary["wall_s"] = wall
     summary["selected_rrmse"] = metrics.get("RRMSE")
     summary["selected_nis"] = metrics.get("NIS")
     summary["selected_noise"] = metrics.get("noise")
-    summary["train_eval_metrics"] = {k: v for k, v in metrics.items() if _jsonable(v)}
-    summary["pct_fail_note"] = (
-        "Config A %fail is incomplete until per-init logging is wired; "
-        "best-of metrics still support A vs B quality contrast."
-    )
+    summary["train_eval_metrics"] = {
+        k: v for k, v in metrics.items() if _jsonable(v) and k != "init_restarts"
+    }
+
+    finite = [r for r in restarts if r.get("nll") is not None and math.isfinite(float(r["nll"]))]
+    if finite:
+        best_i = min(range(len(finite)), key=lambda j: float(finite[j]["nll"]))
+        finite[best_i]["rrmse"] = summary["selected_rrmse"]
+        finite[best_i]["nis"] = summary["selected_nis"]
+        finite[best_i]["is_selected_best"] = True
+        if finite[best_i].get("noise") is None:
+            finite[best_i]["noise"] = summary["selected_noise"]
+
     return {"restarts": restarts, "summary": summary, "trainer_info_keys": None}
 
 
@@ -293,7 +317,6 @@ def run_cell(cell: Cell, results_dir: Path | None = None, dry_run: bool = False)
 
     out_path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
 
-    # Append flat per-restart rows for table aggregation / appendix (JSONL).
     jsonl_path = results_dir / "restarts.jsonl"
     restarts = payload.get("restarts") or []
     with jsonl_path.open("a", encoding="utf-8") as jf:

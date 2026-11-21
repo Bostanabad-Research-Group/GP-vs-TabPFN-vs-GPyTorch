@@ -82,6 +82,12 @@ SOFTCLAMP_OUTPUTSCALE = (-5.0, 4.0)
 SOFTCLAMP_NOISE = (-7.0, -1.0)  # LogGaussianLikelihood default log10 noise bounds
 SOFTCLAMP_MARGIN = 1e-2
 
+# SoftClamp on *natural* positive hypers (config S: +SoftClamp on GPyTorch stack)
+# = 10**log10 SoftClamp bounds so the physical range matches the GP+ package.
+SOFTCLAMP_NATURAL_LENGTHSCALE = (1e-6, 1e3)
+SOFTCLAMP_NATURAL_OUTPUTSCALE = (1e-5, 1e4)
+SOFTCLAMP_NATURAL_NOISE = (1e-7, 1e-1)
+
 # Failure / quality thresholds (see design §4)
 DEGENERATE_NOISE = 1e-12
 QUALITY_FAIL_RRMSE_MULT = 2.0  # vs median RRMSE of config B on same cell

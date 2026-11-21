@@ -1,10 +1,10 @@
-"""Build ExactGP / GP+ models for each ablation config."""
+"""Build ExactGP / GP+ models for each ablation config (add-from-GPyTorch)."""
 
 from __future__ import annotations
 
 import gpytorch
 import torch
-from gpytorch.constraints import Interval
+from gpytorch.constraints import Interval, Positive
 
 import gpplus
 from gpplus.constraints import SoftClamp
@@ -43,34 +43,34 @@ def _interval(bounds: tuple[float, float]) -> Interval:
 def build_model(cfg: AblationConfig, X_train: torch.Tensor, y_train: torch.Tensor):
     """Return a ready-to-train model for ``cfg`` (constraints applied)."""
     input_dim = int(X_train.shape[-1])
+    dtype = defaults.DTYPE_GP or defaults.get_dtype_gp()
 
     if cfg.stack == "gpytorch":
+        # G0 / G1 / legacy A — real GPyTorch baseline shell.
         likelihood = gpytorch.likelihoods.GaussianLikelihood()
         mean = gpytorch.means.ConstantMean()
         covar = gpytorch.kernels.ScaleKernel(
             gpytorch.kernels.RBFKernel(ard_num_dims=input_dim)
         )
         model = ExactGPModel(X_train, y_train, likelihood, mean, covar)
-        dtype = defaults.DTYPE_GP or defaults.get_dtype_gp()
         return model.to(dtype=dtype)
 
-    # GP+ path (B/C/D/E/F)
+    # GP+ / log path (L, LS, LSI, P, F, legacy B/D/E, and legacy C non-log)
     if cfg.use_log_scale:
-        length_c = (
-            _softclamp(defaults.SOFTCLAMP_LENGTHSCALE)
-            if cfg.constraint_style == "softclamp"
-            else _interval(defaults.SOFTCLAMP_LENGTHSCALE)
-        )
-        out_c = (
-            _softclamp(defaults.SOFTCLAMP_OUTPUTSCALE)
-            if cfg.constraint_style == "softclamp"
-            else _interval(defaults.SOFTCLAMP_OUTPUTSCALE)
-        )
-        noise_c = (
-            _softclamp(defaults.SOFTCLAMP_NOISE)
-            if cfg.constraint_style == "softclamp"
-            else _interval(defaults.SOFTCLAMP_NOISE)
-        )
+        if cfg.constraint_style == "softclamp":
+            length_c = _softclamp(defaults.SOFTCLAMP_LENGTHSCALE)
+            out_c = _softclamp(defaults.SOFTCLAMP_OUTPUTSCALE)
+            noise_c = _softclamp(defaults.SOFTCLAMP_NOISE)
+        elif cfg.constraint_style == "interval":
+            length_c = _interval(defaults.SOFTCLAMP_LENGTHSCALE)
+            out_c = _interval(defaults.SOFTCLAMP_OUTPUTSCALE)
+            noise_c = _interval(defaults.SOFTCLAMP_NOISE)
+        else:
+            # Unexpected on log path — fall back to Positive (library-like).
+            length_c = Positive()
+            out_c = Positive()
+            noise_c = Positive()
+
         base = GaussianKernel(
             ard_num_dims=input_dim,
             lengthscale_constraint=length_c,
@@ -80,47 +80,41 @@ def build_model(cfg: AblationConfig, X_train: torch.Tensor, y_train: torch.Tenso
         model = gpplus.models.GPR(
             X_train, y_train, likelihood=likelihood, kernel_module=kernel
         )
-    else:
-        # Config C: non-log ScaleKernel(RBF) + SoftClamp/Interval on raw params.
-        # SoftClamp was designed for log10 raw space; here it still bounds raw
-        # lengthscale/outputscale/noise for a controlled −log ablation.
-        length_c = (
-            _softclamp(defaults.SOFTCLAMP_LENGTHSCALE)
-            if cfg.constraint_style == "softclamp"
-            else _interval(defaults.SOFTCLAMP_LENGTHSCALE)
-        )
-        out_c = (
-            _softclamp(defaults.SOFTCLAMP_OUTPUTSCALE)
-            if cfg.constraint_style == "softclamp"
-            else _interval(defaults.SOFTCLAMP_OUTPUTSCALE)
-        )
-        noise_c = (
-            _softclamp(defaults.SOFTCLAMP_NOISE)
-            if cfg.constraint_style == "softclamp"
-            else _interval(defaults.SOFTCLAMP_NOISE)
-        )
-        covar = gpytorch.kernels.ScaleKernel(
-            gpytorch.kernels.RBFKernel(
-                ard_num_dims=input_dim,
-                lengthscale_constraint=length_c,
-            ),
-            outputscale_constraint=out_c,
-        )
-        likelihood = gpytorch.likelihoods.GaussianLikelihood(noise_constraint=noise_c)
-        mean = gpytorch.means.ConstantMean()
-        # Use ExactGPModel shell so train_eval_gp / GPTrainer can still wrap it;
-        # alternatively GPR with custom modules.
-        model = gpplus.models.GPR(
-            X_train,
-            y_train,
-            likelihood=likelihood,
-            mean_module=mean,
-            kernel_module=covar,
-        )
+        if cfg.constraint_style == "interval":
+            replace_softclamp_with_interval(model)
+        return model.to(dtype=dtype)
 
-    if cfg.constraint_style == "interval" and cfg.use_log_scale:
-        # Belt-and-suspenders: ensure no SoftClamp remains.
-        replace_softclamp_with_interval(model)
-
-    dtype = defaults.DTYPE_GP or defaults.get_dtype_gp()
+    # Non-log GP+ shell (legacy C only). SoftClamp bounds are for log10 raw space —
+    # this path is kept for old result replay; do not use in the primary add-from-G ladder.
+    length_c = (
+        _softclamp(defaults.SOFTCLAMP_LENGTHSCALE)
+        if cfg.constraint_style == "softclamp"
+        else _interval(defaults.SOFTCLAMP_LENGTHSCALE)
+    )
+    out_c = (
+        _softclamp(defaults.SOFTCLAMP_OUTPUTSCALE)
+        if cfg.constraint_style == "softclamp"
+        else _interval(defaults.SOFTCLAMP_OUTPUTSCALE)
+    )
+    noise_c = (
+        _softclamp(defaults.SOFTCLAMP_NOISE)
+        if cfg.constraint_style == "softclamp"
+        else _interval(defaults.SOFTCLAMP_NOISE)
+    )
+    covar = gpytorch.kernels.ScaleKernel(
+        gpytorch.kernels.RBFKernel(
+            ard_num_dims=input_dim,
+            lengthscale_constraint=length_c,
+        ),
+        outputscale_constraint=out_c,
+    )
+    likelihood = gpytorch.likelihoods.GaussianLikelihood(noise_constraint=noise_c)
+    mean = gpytorch.means.ConstantMean()
+    model = gpplus.models.GPR(
+        X_train,
+        y_train,
+        likelihood=likelihood,
+        mean_module=mean,
+        kernel_module=covar,
+    )
     return model.to(dtype=dtype)

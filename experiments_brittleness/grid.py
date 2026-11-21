@@ -46,6 +46,27 @@ PROBLEMS: dict[str, ProblemSpec] = {
     ),
 }
 
+# Paper Fig. 1 toys (A22) — additive GPyTorch→GP+ ablations + LML landscapes.
+# N = train_size * dimensions with D=1 → N=20; noise-free matches the paper 1D figure.
+ONEDIM_PROBLEMS: dict[str, ProblemSpec] = {
+    name: ProblemSpec(
+        name=name,
+        dimensions=1,
+        train_sizes=(20,),
+        noises=(0.0,),
+        notes=f"Fig.1 1D toy ({name}); matched to experiments_regression A22 / opt_study style.",
+    )
+    for name in (
+        "discontinuity",
+        "triangle_wave",
+        "chirp",
+        "localized_bump",
+        "damped_sine",
+    )
+}
+
+ALL_PROBLEMS: dict[str, ProblemSpec] = {**PROBLEMS, **ONEDIM_PROBLEMS}
+
 
 @dataclass(frozen=True)
 class Cell:
@@ -84,15 +105,23 @@ def iter_primary_cells(
     train_sizes: Sequence[int] | None = None,
     noises: Sequence[float] | None = None,
     seed_indices: Sequence[int] | None = None,
+    include_onedim: bool = False,
 ) -> Iterator[Cell]:
     from configs import PRIMARY_IDS
 
-    probs = list(problems) if problems else list(PROBLEMS)
+    catalog = {**PROBLEMS, **(ONEDIM_PROBLEMS if include_onedim else {})}
+    if problems:
+        probs = list(problems)
+        catalog = {**PROBLEMS, **ONEDIM_PROBLEMS}
+    else:
+        probs = list(PROBLEMS)
+        if include_onedim:
+            probs.extend(ONEDIM_PROBLEMS)
     cfgs = [c.upper() for c in (config_ids or PRIMARY_IDS)]
     seeds = list(seed_indices) if seed_indices is not None else list(range(defaults.NUM_SEEDS))
 
     for pname in probs:
-        spec = PROBLEMS[pname]
+        spec = catalog[pname]
         ts_list = list(train_sizes) if train_sizes is not None else list(spec.train_sizes)
         noise_list = list(noises) if noises is not None else list(spec.noises)
         for ts in ts_list:
@@ -107,6 +136,19 @@ def iter_primary_cells(
                             seed_index=int(seed_i),
                             config_id=cfg,
                         )
+
+
+def iter_onedim_cells(
+    config_ids: Sequence[str] | None = None,
+    seed_indices: Sequence[int] | None = None,
+) -> Iterator[Cell]:
+    """Fig.1 1D toys × additive configs (noise-free N=20)."""
+    return iter_primary_cells(
+        problems=list(ONEDIM_PROBLEMS),
+        config_ids=config_ids,
+        seed_indices=seed_indices,
+        include_onedim=True,
+    )
 
 
 def iter_f_strip_cells(

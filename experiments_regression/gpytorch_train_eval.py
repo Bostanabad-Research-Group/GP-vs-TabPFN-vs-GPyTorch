@@ -7,6 +7,7 @@ across each `*_gpytorch.py` experiment script.
 from __future__ import annotations
 
 import copy
+import math
 import os
 import time
 import warnings
@@ -777,6 +778,33 @@ def train_eval_gp_gpytorch_default(
 
     # Attach best loss per run (outer loop): useful for logging/comparison without full history
     gp_metric["best_loss_per_run"] = best_loss_per_run
+
+    # Per-init restart summary for ablation logging (nll + noise; no state_dicts).
+    init_restarts: list[dict[str, Any]] = []
+    for result in run_results:
+        noise_val = None
+        sd = result.get("state_dict")
+        if sd is not None:
+            try:
+                tmp = copy.deepcopy(model)
+                tmp.load_state_dict(sd)
+                if hasattr(tmp, "likelihood") and hasattr(tmp.likelihood, "noise"):
+                    n = tmp.likelihood.noise.detach()
+                    noise_val = float(n.mean().cpu().item()) if torch.is_tensor(n) else float(n)
+            except Exception:
+                noise_val = None
+        init_restarts.append(
+            {
+                "init_index": int(result["run_index"]) + 1,
+                "nll": float(result["loss"]) if result.get("loss") is not None else None,
+                "noise": noise_val,
+                "best_iter": result.get("best_iter"),
+                "psd_ok": result.get("state_dict") is not None
+                and result.get("loss") is not None
+                and math.isfinite(float(result["loss"])),
+            }
+        )
+    gp_metric["init_restarts"] = init_restarts
 
     # Extract hyperparameters from the trained model
     gp_metric["jitter"] = final_jitter
