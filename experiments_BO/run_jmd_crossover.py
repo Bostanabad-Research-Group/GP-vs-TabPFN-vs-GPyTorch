@@ -65,6 +65,11 @@ CELLS = {
     },
 }
 
+# Per-cell problem skips (already have results / too slow).
+SKIP_BY_CELL = {
+    "T1": {"wing"},  # T1 wing already done
+}
+
 
 def _cases():
     from B1_wing_SF_GPvsPFN import wing_SF_GPvsPFN_BO
@@ -153,7 +158,15 @@ def main() -> None:
     manifest = []
     for cell in args.cells:
         cfg = CELLS[cell]
+        skip = SKIP_BY_CELL.get(cell, set())
         for problem, dims, sub, fn in cases:
+            if problem in skip:
+                print(
+                    f"\nSKIP {cell} {problem} dims={dims}  "
+                    f"(listed in SKIP_BY_CELL)",
+                    flush=True,
+                )
+                continue
             save = RESULTS / cfg["folder"] / sub
             save.mkdir(parents=True, exist_ok=True)
             label = f"{cell} {problem} dims={dims} noise={args.noise} x{args.num_runs}"
