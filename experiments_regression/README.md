@@ -39,7 +39,7 @@ Noise is Gaussian with standard deviation \(0.002 c\) or \(0.08 c\), where \(c\)
 | Dixon-Price | 40 | Bounds \([-10, 10]\) |
 | Rosenbrock | 80 | Bounds \([-5, 10]\). Shown separately in the paper because LOO is far worse. |
 
-GP+ (PE) swaps the Gaussian kernel for the power-exponential kernel. GP+ (LOO) swaps the marginal likelihood for the leave-one-out log pseudo-likelihood. GPyTorch uses L-BFGS, not Adam. TabPFN is not trained; `defaults.PFN_VERSION` selects v2.5 or v2.0.
+GP+ (PE) swaps the Gaussian kernel for the power-exponential kernel. GP+ (LOO) swaps the marginal likelihood for the leave-one-out log pseudo-likelihood. GP+ (MAP) keeps the careful GP+ Gaussian stack and optimizes ExactMarginalLogLikelihood with weakly informative NormalPriors on log10 lengthscale / outputscale / noise (`gpplus.utils.map_priors`; not oracle-fitted, not GPyTorch-default MAP). GPyTorch uses L-BFGS, not Adam. TabPFN is not trained; `defaults.PFN_VERSION` selects v2.5 or v2.0.
 
 The 1D figure is noise-free, with 20 training points, seed 42, and 10 repeats. The five panels are discontinuous sine, triangle wave, chirp, localized bump, and damped sine. Tuned TabPFN uses the small-samples checkpoint, 16 estimators, and softmax temperature 0.45. That configuration is in `A22_tune_tabpfn_1d.py`. A rerun with `--sections onedim`, or a full regression rerun, writes both the default curves and the tuned overlay under `regression_new_results/onedim/`. The archived tuned curves are in `regression_original_results/onedim/`.
 
@@ -69,6 +69,7 @@ Rerun, without touching the archive:
 python run_all.py --rerun --problems wing zakharov --models gpplus pfn25
 python run_all.py --rerun --sections onedim
 python run_all.py --rerun --sections logscale --problems buckling
+python run_all.py --rerun --models map --sections benchmarks logscale --no-plot
 ```
 
 `--no-trainer-logs` skips the per-iteration trainer dumps. `--per-problem-plots` during a rerun also keeps the violin plots that each problem script writes while it trains. If one configuration raises or runs longer than `--timeout-hours` (12 by default), that configuration is recorded in `results/regression_results/regression_new_results/failures.md` and the suite continues with the next one. A finished result file is not repeated. The file name must match the dimension, so Ackley 20D does not stand in for Ackley 40D.

@@ -60,7 +60,8 @@ class GPTrainerSingleProcess:
         # Per–L-BFGS-iteration logging (inner-iteration callback).
         # None = auto: enabled when any callback implements `on_lbfgs_iteration`.
         log_lbfgs_inner: bool | None = None,
-        # Loss configuration: either "nll" (default) or "kf"
+        # Loss configuration: "nll" (MLE), "map" (MLE + registered priors via ExactMLL),
+        # "loo", "kf", or "nll_kf"
         loss_type: str = "nll",
         kf_Nf: Optional[int] = None,
         kf_max_n: int = 2000,
@@ -540,7 +541,9 @@ class GPTrainerSingleProcess:
         """
         Compute the training loss based on the configured loss_type.
 
-        - "nll": standard negative marginal log likelihood.
+        - "nll": standard negative marginal log likelihood (MLE when no priors).
+        - "map": same ExactMarginalLogLikelihood path as "nll"; priors registered on
+          the model are included by GPyTorch (use apply_weak_map_priors / loss_type map).
         - "loo": negative leave-one-out pseudo log likelihood (minimize = maximize LOO predictive accuracy).
         - "kf": kernel flows rho metric used directly as a loss (minimize rho).
         - "nll_kf": composite loss = NLL + lambda_kf * rho.
@@ -551,7 +554,7 @@ class GPTrainerSingleProcess:
         if nll.dim() > 0:
             nll = nll.sum()
 
-        if self.loss_type == "nll":
+        if self.loss_type in ("nll", "map"):
             return nll
 
         if self.loss_type == "loo":

@@ -338,7 +338,7 @@ def train_eval_gp(
     lbfgs_inner_extra_metrics: list | None = None,  # Optional [(name, fn(context)->float), ...] for LBFGSInnerMetricsCallbackV3
     n_jobs: int | None = None,  # Joblib worker count for multi-init training. None=trainer default; 1=force series.
     inner_max_num_threads: int | None = 1,  # BLAS threads cap per worker AND in main during eval when set.
-    loss_type: str = "nll",  # "nll", "loo", "kf", or "nll_kf"
+    loss_type: str = "nll",  # "nll", "map", "loo", "kf", or "nll_kf"
 ):
     """
     Train a GP model and evaluate metrics on the provided test set.
@@ -347,6 +347,9 @@ def train_eval_gp(
     - Uses GPTrainerV3 (v2 trainer core + original aggregation of callbacks).
     - Supports advanced optimization losses and per-iteration L-BFGS metrics.
     - Preserves v1 callback/aggregation behaviour (parameter/jitter tracking).
+
+    ``loss_type="map"`` keeps the GP+ ExactMarginalLogLikelihood trainer path and
+    registers weakly informative log10 NormalPriors (see ``gpplus.utils.map_priors``).
     """
     # Set optimizer kwargs based on optimizer type (Adam convenience)
     if optimizer_class is torch.optim.Adam or (
@@ -363,6 +366,11 @@ def train_eval_gp(
         for cb in callbacks:
             if hasattr(cb, "set_fold_index"):
                 cb.set_fold_index(fold_index)
+
+    if str(loss_type).lower() == "map":
+        from gpplus.utils.map_priors import apply_weak_map_priors
+
+        apply_weak_map_priors(model)
 
     trainer = GPTrainer(
         model=model,

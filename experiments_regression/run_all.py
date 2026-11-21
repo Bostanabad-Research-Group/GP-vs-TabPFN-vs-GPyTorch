@@ -53,11 +53,15 @@ GP_MODELS = {
     "gpplus": ("10_runs_logging_full_Gaussian", "nll", "gaussian"),
     "pe": ("10_runs_logging_full_PE", "nll", "pe"),
     "loo": ("10_runs_logging_full_Gaussian_LOO", "loo", "gaussian"),
+    # Same GP+ Gaussian stack as gpplus; MAP = ExactMLL + weak log10 NormalPriors
+    # (gpplus.utils.map_priors). Not GPyTorch-default MAP.
+    "map": ("10_runs_logging_full_Gaussian_MAP", "map", "gaussian"),
 }
 GP_LOG_DIRS = {
     "gpplus": "10_runs_logging_full_Gaussian_logscale",
     "pe": "10_runs_logging_full_PE_logscale",
     "loo": "10_runs_logging_full_Gaussian_LOO_logscale",
+    "map": "10_runs_logging_full_Gaussian_MAP_logscale",
 }
 PFN_MODELS = {
     "pfn25": ("10_runs_PFN_V2.5", "v2.5"),
