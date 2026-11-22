@@ -66,8 +66,9 @@ CELLS = {
 }
 
 # Per-cell problem skips (already have results / too slow).
+# Wing + Borehole T1 x10 JSONs already on disk (pfn_optimize_af=True, n_AF_opt=16).
 SKIP_BY_CELL = {
-    "T1": {"wing"},  # T1 wing already done
+    "T1": {"wing", "borehole"},
 }
 
 
@@ -131,6 +132,17 @@ def _print_flag_table() -> None:
     print("=" * 70, flush=True)
 
 
+def _cell_folder(cfg: dict, pfn_version: str) -> str:
+    """Keep v2.5 at the legacy folder; put v2.0 beside it to avoid overwrite."""
+    folder = cfg["folder"]
+    if cfg["run_models"] != "pfn":
+        return folder
+    ver = str(pfn_version).lower()
+    if ver in {"v2.0", "v2", "2.0"}:
+        return f"{folder}_v2.0"
+    return folder
+
+
 def main() -> None:
     args = _parse()
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
@@ -148,6 +160,7 @@ def main() -> None:
     run_BO.PFN_VERSION = args.pfn_version
 
     _print_flag_table()
+    print(f"pfn_version={args.pfn_version}", flush=True)
 
     cases = _cases()
     if args.problems:
@@ -155,10 +168,14 @@ def main() -> None:
         cases = [c for c in cases if c[0] in wanted]
 
     RESULTS.mkdir(parents=True, exist_ok=True)
+    # v2.0 has no prior T1 JSONs; only skip completed problems for the legacy v2.5 folder.
+    ver_l = str(args.pfn_version).lower()
+    apply_skip = ver_l not in {"v2.0", "v2", "2.0"}
     manifest = []
     for cell in args.cells:
         cfg = CELLS[cell]
-        skip = SKIP_BY_CELL.get(cell, set())
+        skip = SKIP_BY_CELL.get(cell, set()) if apply_skip else set()
+        folder = _cell_folder(cfg, args.pfn_version)
         for problem, dims, sub, fn in cases:
             if problem in skip:
                 print(
@@ -167,15 +184,19 @@ def main() -> None:
                     flush=True,
                 )
                 continue
-            save = RESULTS / cfg["folder"] / sub
+            save = RESULTS / folder / sub
             save.mkdir(parents=True, exist_ok=True)
-            label = f"{cell} {problem} dims={dims} noise={args.noise} x{args.num_runs}"
+            label = (
+                f"{cell} {problem} dims={dims} noise={args.noise} "
+                f"x{args.num_runs} pfn={args.pfn_version}"
+            )
             print("\n" + "=" * 70)
             print("START", label)
             print(
                 f"  run_models={cfg['run_models']}  "
                 f"gp_optimize_af={cfg['gp_optimize_af']}  "
-                f"pfn_optimize_af={cfg['pfn_optimize_af']}",
+                f"pfn_optimize_af={cfg['pfn_optimize_af']}  "
+                f"folder={folder}",
                 flush=True,
             )
             print("=" * 70, flush=True)
@@ -204,6 +225,7 @@ def main() -> None:
                 "problem": problem,
                 "dims": dims,
                 "noise": args.noise,
+                "pfn_version": args.pfn_version,
                 "run_models": cfg["run_models"],
                 "gp_optimize_af": cfg["gp_optimize_af"],
                 "pfn_optimize_af": cfg["pfn_optimize_af"],
@@ -217,6 +239,16 @@ def main() -> None:
                 entry["error"] = traceback.format_exc()
                 print(entry["error"], flush=True)
             manifest.append(entry)
+            man_name = f"manifest_jmd_T1_{args.pfn_version.replace('.', '')}.json"
+            if args.cells != ["T1"]:
+                man_name = (
+                    f"manifest_jmd_{'-'.join(args.cells)}_"
+                    f"{args.pfn_version.replace('.', '')}.json"
+                )
+            (RESULTS / man_name).write_text(
+                json.dumps(manifest, indent=2), encoding="utf-8"
+            )
+            # Keep legacy path updated for tools that look there.
             (RESULTS / "manifest_jmd.json").write_text(
                 json.dumps(manifest, indent=2), encoding="utf-8"
             )
