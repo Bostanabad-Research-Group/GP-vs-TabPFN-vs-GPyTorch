@@ -67,24 +67,26 @@ CELLS = {
 
 # Per-cell problem skips (already have results / too slow).
 # Wing + Borehole T1 x10 JSONs already on disk (pfn_optimize_af=True, n_AF_opt=16).
+# Buckling always skipped for T1 (mixed-cat FD hang); kept in _cases for G0/G1.
 SKIP_BY_CELL = {
-    "T1": {"wing", "borehole"},
+    "T1": {"wing", "borehole", "buckling"},
 }
 
 
 def _cases():
     from B1_wing_SF_GPvsPFN import wing_SF_GPvsPFN_BO
+    from B2_buckling_SF_GPvsPFN import buckling_SF_GPvsPFN_BO
     from B3_borehole_SF_GPvsPFN import borehole_SF_GPvsPFN_BO
     from B4_ackley_GPvsPFN import ackley_GPvsPFN_BO
     from B7_zakharov_GPvsPFN import zakharov_GPvsPFN_BO
     from B8_griewank_GPvsPFN import griewank_GPvsPFN_BO
     from B9_dixon_price_GPvsPFN import dixon_price_GPvsPFN_BO
 
-    # Buckling skipped for now: T1 continuous AF on mixed cats (24 combos ×
-    # L-BFGS + TabPFN FD) does not finish a single iter in practice.
-    # Re-enable later via B2_buckling_SF_GPvsPFN.buckling_SF_GPvsPFN_BO.
+    # Buckling is OK for GP continuous AF (G0) / Sobol (G1).
+    # T1 always skips it: mixed cats × TabPFN FD continuous AF does not finish.
     return [
         ("wing", None, "B1_wing", wing_SF_GPvsPFN_BO),
+        ("buckling", None, "B2_buckling", buckling_SF_GPvsPFN_BO),
         ("borehole", None, "B3_borehole", borehole_SF_GPvsPFN_BO),
         ("ackley", 20, "B4_ackley", ackley_GPvsPFN_BO),
         ("griewank", 20, "B8_griewank", griewank_GPvsPFN_BO),
@@ -106,6 +108,18 @@ def _parse() -> argparse.Namespace:
     p.add_argument("--noise", type=float, default=0.08)
     p.add_argument("--num-runs", type=int, default=10)
     p.add_argument("--pfn-version", default="v2.5")
+    p.add_argument(
+        "--n-af-opt",
+        type=int,
+        default=16,
+        help="Sobol multi-starts for continuous AF (locked 16 for paper; 64 for G0 ablations)",
+    )
+    p.add_argument(
+        "--folder-override",
+        default=None,
+        help="If set, write all cells under crossover/<this> instead of the default cell folder "
+        "(use a stamped name so G0-64 never overwrites G0-16 / G1).",
+    )
     return p.parse_args()
 
 
@@ -156,11 +170,13 @@ def main() -> None:
 
     defaults.TRAINER_INFO = False
     defaults.PLOT_METRICS = False
-    defaults.BO_N_AF_OPT = 16
+    defaults.BO_N_AF_OPT = int(args.n_af_opt)
     run_BO.PFN_VERSION = args.pfn_version
 
     _print_flag_table()
-    print(f"pfn_version={args.pfn_version}", flush=True)
+    print(f"pfn_version={args.pfn_version}  n_AF_opt={args.n_af_opt}", flush=True)
+    if args.folder_override:
+        print(f"folder_override={args.folder_override}", flush=True)
 
     cases = _cases()
     if args.problems:
@@ -168,14 +184,20 @@ def main() -> None:
         cases = [c for c in cases if c[0] in wanted]
 
     RESULTS.mkdir(parents=True, exist_ok=True)
-    # v2.0 has no prior T1 JSONs; only skip completed problems for the legacy v2.5 folder.
+    # v2.0 has no prior T1 JSONs; only skip completed wing/borehole for legacy v2.5.
+    # Always skip T1 buckling (hang), even for v2.0.
     ver_l = str(args.pfn_version).lower()
     apply_skip = ver_l not in {"v2.0", "v2", "2.0"}
     manifest = []
     for cell in args.cells:
         cfg = CELLS[cell]
-        skip = SKIP_BY_CELL.get(cell, set()) if apply_skip else set()
-        folder = _cell_folder(cfg, args.pfn_version)
+        skip = set(SKIP_BY_CELL.get(cell, set())) if apply_skip else set()
+        if cell == "T1":
+            skip.add("buckling")
+        if args.folder_override:
+            folder = str(args.folder_override)
+        else:
+            folder = _cell_folder(cfg, args.pfn_version)
         for problem, dims, sub, fn in cases:
             if problem in skip:
                 print(
@@ -188,7 +210,7 @@ def main() -> None:
             save.mkdir(parents=True, exist_ok=True)
             label = (
                 f"{cell} {problem} dims={dims} noise={args.noise} "
-                f"x{args.num_runs} pfn={args.pfn_version}"
+                f"x{args.num_runs} pfn={args.pfn_version} n_AF_opt={args.n_af_opt}"
             )
             print("\n" + "=" * 70)
             print("START", label)
@@ -196,7 +218,7 @@ def main() -> None:
                 f"  run_models={cfg['run_models']}  "
                 f"gp_optimize_af={cfg['gp_optimize_af']}  "
                 f"pfn_optimize_af={cfg['pfn_optimize_af']}  "
-                f"folder={folder}",
+                f"n_AF_opt={args.n_af_opt}  folder={folder}",
                 flush=True,
             )
             print("=" * 70, flush=True)
@@ -209,7 +231,7 @@ def main() -> None:
                 run_models=cfg["run_models"],
                 gp_optimize_af=cfg["gp_optimize_af"],
                 pfn_optimize_af=cfg["pfn_optimize_af"],
-                n_AF_opt=16,
+                n_AF_opt=int(args.n_af_opt),
                 n_AF_sample=defaults.BO_N_AF_SAMPLE,
                 max_iter=defaults.BO_MAX_ITER,
                 patience_no_improve=defaults.BO_PATIENCE_NO_IMPROVE,
@@ -226,6 +248,7 @@ def main() -> None:
                 "dims": dims,
                 "noise": args.noise,
                 "pfn_version": args.pfn_version,
+                "n_AF_opt": int(args.n_af_opt),
                 "run_models": cfg["run_models"],
                 "gp_optimize_af": cfg["gp_optimize_af"],
                 "pfn_optimize_af": cfg["pfn_optimize_af"],
