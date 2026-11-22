@@ -28,10 +28,11 @@ from result_paths import new_results  # noqa: E402
 RESULTS = new_results("bo") / "crossover"
 
 CELLS = {
+    # Flags mirror run_jmd_crossover.py. For PFN cells only pfn_optimize_af selects AF mode.
     "G0": {"run_models": "gp", "gp_optimize_af": True, "pfn_optimize_af": False, "folder": "G0_gp_continuous"},
     "G1": {"run_models": "gp", "gp_optimize_af": False, "pfn_optimize_af": False, "folder": "G1_gp_sobol5k"},
-    "T0": {"run_models": "pfn", "gp_optimize_af": True, "pfn_optimize_af": False, "folder": "T0_pfn_sobol5k"},
-    "T1": {"run_models": "pfn", "gp_optimize_af": True, "pfn_optimize_af": True, "folder": "T1_pfn_continuous"},
+    "T0": {"run_models": "pfn", "gp_optimize_af": False, "pfn_optimize_af": False, "folder": "T0_pfn_sobol5k"},
+    "T1": {"run_models": "pfn", "gp_optimize_af": False, "pfn_optimize_af": True, "folder": "T1_pfn_continuous"},
 }
 
 
