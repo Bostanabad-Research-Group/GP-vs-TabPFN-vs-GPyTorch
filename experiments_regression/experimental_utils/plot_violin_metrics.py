@@ -296,16 +296,24 @@ def collect_per_run_rows(
         meta = parse_meta_from_filename(path, base_dir)
         meta["source_file"] = str(path)
         
-        # Determine model types based on filename
-        path_str_lower = str(path).lower()
-        has_gpytorch_in_name = "gpytorch" in path_str_lower
-        
+        # Tag GPyTorch vs GP+ from the file's model root / *filename*, never the
+        # absolute path — repo folder "GP-vs-TabPFN-vs-GPyTorch" false-positives.
+        under_gpytorch = False
+        if gpytorch_dir is not None and not same_resolved_dir(gpytorch_dir, gp_dir):
+            try:
+                path.resolve().relative_to(Path(gpytorch_dir).resolve())
+                under_gpytorch = True
+            except (ValueError, OSError):
+                under_gpytorch = False
+        has_gpytorch_in_name = "gpytorch" in path.name.lower()
+        is_gpytorch = under_gpytorch or has_gpytorch_in_name
+
         # Extract GP data only (no TabPFN from regular files - TabPFN comes from dedicated directories only)
-        if has_gpytorch_in_name:
-            # For files with gpytorch in name, gp_data section contains GPytorch results
+        if is_gpytorch:
+            # GPyTorch tree (or filename containing gpytorch): gp_data = GPytorch
             rows.extend(extract_rows_from_section(data, "gp_data", "gpytorch", meta))
         else:
-            # For files without gpytorch in name, gp_data section contains GP+ results
+            # GP+ tree: gp_data = GP+
             rows.extend(extract_rows_from_section(data, "gp_data", "gpplus", meta))
     
     # Process TabPFN v2.5 files from dedicated directory

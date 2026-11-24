@@ -83,6 +83,7 @@ EXTRA_COLORS = ["#9467bd", "#8c564b", "#e377c2", "#7f7f7f"]
 
 DISPLAY_NAMES = {
     "gpplus": "GP+",
+    "GP+ (MAP)": "GP+ (MAP)",
     "GP+ (PE)": "GP+ (PE)",
     "GP+ (LOO)": "GP+ (LOO)",
     "tabpfn_v2.5": "PFN 2.5",
@@ -237,6 +238,7 @@ def make_separate_metric_plots(
     metrics: tuple[str, ...] = METRICS,
     remove_outliers: bool = False,
     legend_on_problem: str = "buckling",
+    also_png: bool = False,
 ) -> None:
     """One PDF per (problem, xdim, metric), stacked N rows — matches orig_ref style."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -359,8 +361,12 @@ def make_separate_metric_plots(
                     spine.set_zorder(2)
             outfile = out_dir / f"{stem}_xdim{xdim}_gpplus_comparison_{metric}{suffix}.pdf"
             fig.savefig(outfile, dpi=200, bbox_inches="tight", facecolor="white")
-            plt.close(fig)
             print(f"Saved {outfile}")
+            if also_png:
+                png_out = outfile.with_suffix(".png")
+                fig.savefig(png_out, dpi=200, bbox_inches="tight", facecolor="white")
+                print(f"Saved {png_out}")
+            plt.close(fig)
         n_saved += 1
 
     if n_saved == 0:
@@ -396,10 +402,13 @@ def collect_idetc_df(
     include_loo: bool,
     problems: Optional[set[str]] = None,
     noise_levels: Optional[List[str]] = None,
+    extra_gp: Optional[List[str]] = None,
 ) -> pd.DataFrame:
     extras = [f"GP+ (PE)={pe_dir}"]
     if include_loo and loo_dir is not None:
         extras.append(f"GP+ (LOO)={loo_dir}")
+    if extra_gp:
+        extras.extend(extra_gp)
     extra_named = parse_extra_named_gp_entries(extras)
     return collect_per_run_rows(
         gp_dir,
@@ -434,6 +443,18 @@ def main() -> None:
     parser.add_argument("--problems", nargs="*", default=None)
     parser.add_argument("--noise_levels", nargs="*", default=["0.002", "0.08"])
     parser.add_argument("--remove_outliers", action="store_true")
+    parser.add_argument(
+        "--extra_gp",
+        action="append",
+        default=None,
+        metavar="NAME=PATH",
+        help="Extra GP arm(s), e.g. --extra_gp \"GP+ (MAP)=.../10_runs_logging_full_Gaussian_MAP\".",
+    )
+    parser.add_argument(
+        "--also_png",
+        action="store_true",
+        help="Also write PNG siblings next to each PDF (same figsize/dpi).",
+    )
     args = parser.parse_args()
 
     root = args.root
@@ -446,9 +467,20 @@ def main() -> None:
     out_no_loo = args.out_no_loo or (root / "plots_gpplus_comparison")
     out_loo = args.out_loo or (root / "plots_gpplus_comparison_LOO")
     problems = set(args.problems) if args.problems else None
+    extra_gp = args.extra_gp or []
+    extra_names = [e.split("=", 1)[0].strip() for e in extra_gp if "=" in e]
 
-    order_no_loo = ["gpplus", "GP+ (PE)", "tabpfn_v2.5", "tabpfn_v2", "gpytorch"]
-    order_loo = ["gpplus", "GP+ (PE)", "GP+ (LOO)", "tabpfn_v2.5", "tabpfn_v2", "gpytorch"]
+    # Insert extra arms (e.g. MAP) immediately after GP+.
+    order_no_loo = ["gpplus", *extra_names, "GP+ (PE)", "tabpfn_v2.5", "tabpfn_v2", "gpytorch"]
+    order_loo = [
+        "gpplus",
+        *extra_names,
+        "GP+ (PE)",
+        "GP+ (LOO)",
+        "tabpfn_v2.5",
+        "tabpfn_v2",
+        "gpytorch",
+    ]
 
     if args.only in ("both", "no_loo"):
         df = collect_idetc_df(
@@ -461,11 +493,18 @@ def main() -> None:
             include_loo=False,
             problems=problems,
             noise_levels=args.noise_levels,
+            extra_gp=extra_gp or None,
         )
         if df.empty:
             raise SystemExit("No data for no-LOO plots.")
         print(f"[no LOO] rows={len(df)} models={sorted(df['model_family'].unique())}")
-        make_separate_metric_plots(df, out_no_loo, order_no_loo, remove_outliers=args.remove_outliers)
+        make_separate_metric_plots(
+            df,
+            out_no_loo,
+            order_no_loo,
+            remove_outliers=args.remove_outliers,
+            also_png=args.also_png,
+        )
 
     if args.only in ("both", "loo"):
         df = collect_idetc_df(
@@ -478,11 +517,18 @@ def main() -> None:
             include_loo=True,
             problems=problems,
             noise_levels=args.noise_levels,
+            extra_gp=extra_gp or None,
         )
         if df.empty:
             raise SystemExit("No data for LOO plots.")
         print(f"[with LOO] rows={len(df)} models={sorted(df['model_family'].unique())}")
-        make_separate_metric_plots(df, out_loo, order_loo, remove_outliers=args.remove_outliers)
+        make_separate_metric_plots(
+            df,
+            out_loo,
+            order_loo,
+            remove_outliers=args.remove_outliers,
+            also_png=args.also_png,
+        )
 
 
 if __name__ == "__main__":

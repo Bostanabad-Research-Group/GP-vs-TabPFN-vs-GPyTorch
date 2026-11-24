@@ -47,6 +47,7 @@ PAPER_PANELS = [
 N_LEVELS = [("5D", r"$N=5D_x$"), ("20D", r"$N=20D_x$")]
 MODEL_ORDER = [
     "gpplus",
+    "GP+ (MAP)",
     "GP+ (PE)",
     "GP+ (LOO)",
     "tabpfn_v2.5",
@@ -69,8 +70,15 @@ def _pick(root: Path, *names: str) -> Path | None:
 
 
 def benchmark_dirs(root: Path) -> dict[str, Path]:
+    # MAP lives under new_results only; still attach it when plotting paper archives.
+    map_candidates = [
+        root / "10_runs_logging_full_Gaussian_MAP",
+        new_results("regression") / "benchmarks" / "10_runs_logging_full_Gaussian_MAP",
+    ]
+    map_dir = next((p for p in map_candidates if p.is_dir()), None)
     found = {
         "gpplus": _pick(root, "10_runs_logging_full_Gaussian", "10_runs_logging_full_Gaussian_orig"),
+        "GP+ (MAP)": map_dir,
         "GP+ (PE)": _pick(root, "10_runs_logging_full_PE", "10_runs_logging_full_PE_orig"),
         "GP+ (LOO)": _pick(root, "10_runs_logging_full_Gaussian_LOO", "10_runs_logging_full_Gaussian_LOO_orig"),
         "tabpfn_v2.5": _pick(root, "10_runs_PFN_V2.5"),
@@ -82,6 +90,9 @@ def benchmark_dirs(root: Path) -> dict[str, Path]:
 
 def _collect(dirs: dict[str, Path]) -> pd.DataFrame:
     empty = Path("__missing__")
+    extra = []
+    if "GP+ (MAP)" in dirs:
+        extra.append(f"GP+ (MAP)={dirs['GP+ (MAP)']}")
     return cmp_plots.collect_idetc_df(
         gp_dir=dirs.get("gpplus", empty),
         pe_dir=dirs.get("GP+ (PE)", empty),
@@ -91,6 +102,7 @@ def _collect(dirs: dict[str, Path]) -> pd.DataFrame:
         gpytorch_dir=dirs.get("gpytorch", empty),
         include_loo="GP+ (LOO)" in dirs,
         noise_levels=["0.002", "0.08"],
+        extra_gp=extra or None,
     )
 
 
@@ -233,14 +245,25 @@ def _logscale_figure(bench: Path, log_root: Path, summary: Path, per_problem: bo
     gp_log = _pick(log_root, "10_runs_logging_full_Gaussian_logscale")
     pe_log = _pick(log_root, "10_runs_logging_full_PE_logscale")
     loo_log = _pick(log_root, "10_runs_logging_full_Gaussian_LOO_logscale")
+    map_log = _pick(log_root, "10_runs_logging_full_Gaussian_MAP_logscale")
+    if map_log is None:
+        map_log = _pick(
+            new_results("regression") / "logscale",
+            "10_runs_logging_full_Gaussian_MAP_logscale",
+        )
     gy_log = _pick(log_root, "10_runs_gpytorch_corrected_LBFGS_logscale")
-    if "gpplus" not in dirs or not any((gp_log, pe_log, loo_log, gy_log)):
+    if "gpplus" not in dirs or not any((gp_log, pe_log, loo_log, gy_log, map_log)):
         print("Log-scale results not found; skipping that figure.")
         return
     if gp_log is None:
         print("GP+ Gaussian log-scale results are missing. Plotting the log-scale runs that exist.")
         gp_log = Path("__missing_model__")
     missing = Path("__missing_model__")
+    extra_gp = []
+    if "GP+ (MAP)" in dirs:
+        extra_gp.append(f"GP+ (MAP)={dirs['GP+ (MAP)']}")
+    if map_log is not None:
+        extra_gp.append(f"GP+ (MAP log)={map_log}")
     df = log_plots.collect_logscale_df(
         gp_dir=dirs["gpplus"],
         pe_dir=dirs.get("GP+ (PE)", missing),
@@ -254,6 +277,7 @@ def _logscale_figure(bench: Path, log_root: Path, summary: Path, per_problem: bo
         gpytorch_log_dir=gy_log or missing,
         include_loo=loo_log is not None and "GP+ (LOO)" in dirs,
         problems={"buckling", "zakharov"},
+        extra_gp=extra_gp or None,
     )
     if df.empty:
         print("Log-scale collector returned no rows.")
@@ -267,7 +291,9 @@ def _logscale_figure(bench: Path, log_root: Path, summary: Path, per_problem: bo
     fig, axes = plt.subplots(len(problems), 2, figsize=(14, 6), squeeze=False)
     preferred = [
         "gpplus",
+        "GP+ (MAP)",
         "GP+ (log)",
+        "GP+ (MAP log)",
         "GP+ (PE)",
         "GP+ (PE log)",
         "GP+ (LOO)",

@@ -88,9 +88,11 @@ EXTRA_COLORS = ["#9467bd", "#8c564b", "#e377c2", "#7f7f7f"]
 
 DISPLAY_NAMES = {
     "gpplus": "GP+",
+    "GP+ (MAP)": "GP+ (MAP)",
     "GP+ (PE)": "GP+ (PE)",
     "GP+ (LOO)": "GP+ (LOO)",
     "GP+ (log)": "GP+ (log)",
+    "GP+ (MAP log)": "GP+ (MAP log)",
     "GP+ (PE log)": "GP+ (PE log)",
     "GP+ (LOO log)": "GP+ (LOO log)",
     "tabpfn_v2.5": "PFN 2.5",
@@ -259,6 +261,7 @@ def make_separate_metric_plots(
     show_legend: bool = True,
     fig_width_per_model: float = 2.4,
     fig_width_min: float = 14.0,
+    also_png: bool = False,
 ) -> None:
     """One PDF per (problem, xdim, metric), stacked N rows — matches orig_ref style."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -388,8 +391,12 @@ def make_separate_metric_plots(
                     spine.set_zorder(2)
             outfile = out_dir / f"{stem}_xdim{xdim}_gpplus_comparison_{metric}{suffix}.pdf"
             fig.savefig(outfile, dpi=200, bbox_inches="tight", facecolor="white")
-            plt.close(fig)
             print(f"Saved {outfile}")
+            if also_png:
+                png_out = outfile.with_suffix(".png")
+                fig.savefig(png_out, dpi=200, bbox_inches="tight", facecolor="white")
+                print(f"Saved {png_out}")
+            plt.close(fig)
         n_saved += 1
 
     if n_saved == 0:
@@ -416,6 +423,7 @@ def collect_logscale_df(
     include_loo: bool,
     problems: Optional[set[str]] = None,
     noise_levels: Optional[List[str]] = None,
+    extra_gp: Optional[List[str]] = None,
 ) -> pd.DataFrame:
     extras = [
         f"GP+ (PE)={pe_dir}",
@@ -427,6 +435,8 @@ def collect_logscale_df(
         extras.append(f"GP+ (LOO)={loo_dir}")
     if include_loo and loo_log_dir is not None:
         extras.append(f"GP+ (LOO log)={loo_log_dir}")
+    if extra_gp:
+        extras.extend(extra_gp)
     extra_named = parse_extra_named_gp_entries(extras)
     return collect_per_run_rows(
         gp_dir,
@@ -479,6 +489,18 @@ def main() -> None:
     parser.add_argument("--noise_levels", nargs="*", default=["0.002", "0.08"])
     parser.add_argument("--remove_outliers", action="store_true")
     parser.add_argument("--no_legend", action="store_true", help="Omit noise/mean/median legends.")
+    parser.add_argument(
+        "--extra_gp",
+        action="append",
+        default=None,
+        metavar="NAME=PATH",
+        help='Extra GP arm(s), e.g. --extra_gp "GP+ (MAP)=.../MAP" --extra_gp "GP+ (MAP log)=.../MAP_logscale".',
+    )
+    parser.add_argument(
+        "--also_png",
+        action="store_true",
+        help="Also write PNG siblings next to each PDF (same figsize/dpi).",
+    )
     args = parser.parse_args()
 
     root = args.root
@@ -496,13 +518,22 @@ def main() -> None:
     out_no_loo = args.out_no_loo or (root / "plots_gpplus_logscale_comparison")
     out_loo = args.out_loo or (root / "plots_gpplus_logscale_comparison_LOO")
     problems = set(args.problems) if args.problems else set(DEFAULT_PROBLEMS)
+    extra_gp = args.extra_gp or []
+    extra_names = [e.split("=", 1)[0].strip() for e in extra_gp if "=" in e]
+    # Prefer MAP linear then MAP log right after their MLE counterparts.
+    map_names = [n for n in extra_names if "MAP" in n and "log" not in n.lower()]
+    map_log_names = [n for n in extra_names if "MAP" in n and "log" in n.lower()]
+    other_extras = [n for n in extra_names if n not in map_names and n not in map_log_names]
 
     # Pair each GP+ / GPyTorch variant with its log-scale counterpart.
     order_no_loo = [
         "gpplus",
+        *map_names,
         "GP+ (log)",
+        *map_log_names,
         "GP+ (PE)",
         "GP+ (PE log)",
+        *other_extras,
         "tabpfn_v2.5",
         "tabpfn_v2",
         "gpytorch",
@@ -510,11 +541,14 @@ def main() -> None:
     ]
     order_loo = [
         "gpplus",
+        *map_names,
         "GP+ (log)",
+        *map_log_names,
         "GP+ (PE)",
         "GP+ (PE log)",
         "GP+ (LOO)",
         "GP+ (LOO log)",
+        *other_extras,
         "tabpfn_v2.5",
         "tabpfn_v2",
         "gpytorch",
@@ -522,7 +556,10 @@ def main() -> None:
     ]
     order_core = [
         "gpplus",
+        *map_names,
         "GP+ (log)",
+        *map_log_names,
+        *other_extras,
         "tabpfn_v2.5",
         "tabpfn_v2",
         "gpytorch",
@@ -545,6 +582,7 @@ def main() -> None:
             include_loo=False,
             problems=problems,
             noise_levels=args.noise_levels,
+            extra_gp=extra_gp or None,
         )
         if df.empty:
             raise SystemExit("No data for core plots.")
@@ -557,6 +595,7 @@ def main() -> None:
             remove_outliers=args.remove_outliers,
             show_legend=not args.no_legend,
             fig_width_min=12.0,
+            also_png=args.also_png,
         )
 
     if args.only in ("both", "no_loo"):
@@ -575,13 +614,19 @@ def main() -> None:
             include_loo=False,
             problems=problems,
             noise_levels=args.noise_levels,
+            extra_gp=extra_gp or None,
         )
         if df.empty:
             raise SystemExit("No data for no-LOO plots.")
         print(f"[no LOO] rows={len(df)} models={sorted(df['model_family'].unique())}")
         print(f"[no LOO] problems={sorted(df['problem'].unique())}")
         make_separate_metric_plots(
-            df, out_dir, order_no_loo, remove_outliers=args.remove_outliers, show_legend=not args.no_legend
+            df,
+            out_dir,
+            order_no_loo,
+            remove_outliers=args.remove_outliers,
+            show_legend=not args.no_legend,
+            also_png=args.also_png,
         )
 
     if args.only in ("both", "loo"):
@@ -600,13 +645,19 @@ def main() -> None:
             include_loo=True,
             problems=problems,
             noise_levels=args.noise_levels,
+            extra_gp=extra_gp or None,
         )
         if df.empty:
             raise SystemExit("No data for LOO plots.")
         print(f"[with LOO] rows={len(df)} models={sorted(df['model_family'].unique())}")
         print(f"[with LOO] problems={sorted(df['problem'].unique())}")
         make_separate_metric_plots(
-            df, out_dir, order_loo, remove_outliers=args.remove_outliers, show_legend=not args.no_legend
+            df,
+            out_dir,
+            order_loo,
+            remove_outliers=args.remove_outliers,
+            show_legend=not args.no_legend,
+            also_png=args.also_png,
         )
 
 
