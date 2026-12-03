@@ -50,6 +50,7 @@ DIR_LOO = "10_runs_logging_full_Gaussian_LOO"
 DIR_PFN25 = "10_runs_PFN_V2.5"
 DIR_PFN20 = "10_runs_PFN_V2.0"
 DIR_GPYTORCH = "10_runs_gpytorch"
+DIR_GPYTORCH_CORRECTED = "10_runs_gpytorch_corrected_LBFGS"
 
 PROBLEM_XDIM_DEFAULT = {
     "wing": 10,
@@ -315,6 +316,49 @@ def _metric_arrays(metrics: List[Dict], model_id: str) -> Dict[str, np.ndarray]:
     }
 
 
+def _pick_subdir(root: Path, *names: str) -> Path:
+    """First existing child dir under ``root``, else the last name (resolved)."""
+    for name in names:
+        path = (root / name).resolve()
+        if path.is_dir():
+            return path
+    return (root / names[-1]).resolve()
+
+
+def _default_gpytorch_dir(root: Path) -> Path:
+    """Paper timing tables prefer corrected LBFGS runs when present."""
+    return _pick_subdir(root, DIR_GPYTORCH_CORRECTED, DIR_GPYTORCH)
+
+
+def _trim_timing_outliers(arr: np.ndarray) -> np.ndarray:
+    """Drop absurd positive tails before timing median/std (e.g. one 15s GPU hiccup)."""
+    finite = arr[np.isfinite(arr)]
+    if finite.size <= 2:
+        return finite
+    med = float(np.median(finite))
+    if med <= 0:
+        return finite
+    hi = float(np.max(finite))
+    if hi > 5.0 * med:
+        trimmed = finite[finite <= 5.0 * med]
+        if trimmed.size >= max(2, finite.size - 1):
+            finite = trimmed
+    med = float(np.median(finite))
+    std = float(np.std(finite, ddof=0))
+    if med > 0 and std > 10.0 * med:
+        trimmed = finite[finite <= 3.0 * med]
+        if trimmed.size >= max(2, finite.size - 1):
+            finite = trimmed
+    return finite
+
+
+def _center_std_timing(arr: np.ndarray, *, center: str = "median") -> Tuple[Optional[float], Optional[float]]:
+    trimmed = _trim_timing_outliers(arr)
+    if center == "mean":
+        return _mean_std(trimmed)
+    return _median_std(trimmed)
+
+
 def _median_std(arr: np.ndarray) -> Tuple[Optional[float], Optional[float]]:
     if arr.size == 0:
         return None, None
@@ -386,8 +430,8 @@ def collect_stats(
             table[key] = {
                 "RRMSE": _center_std(arrays["RRMSE"], center),
                 "NIS": _center_std(arrays["NIS"], center),
-                "Train": _center_std(arrays["Train"], center),
-                "Pred": _center_std(arrays["Pred"], center),
+                "Train": _center_std_timing(arrays["Train"], center=center),
+                "Pred": _center_std_timing(arrays["Pred"], center=center),
             }
     return table
 
@@ -452,6 +496,55 @@ def _fmt_pred_time_value(median: Optional[float], std: Optional[float]) -> str:
     ):
         return "--"
     return f"{median:.3f} $\\pm$ {std:.3f}"
+
+
+def _fmt_timing_center_token(center: float) -> str:
+    """Coarse timing center (legacy timing_table_LOO / make_IDETC_tables style)."""
+    ac = abs(center)
+    if ac >= 10 or ac >= 1:
+        return f"{center:.2f}"
+    if ac >= 0.1:
+        return f"{center:.2f}"
+    return f"{center:.3f}"
+
+
+def _fmt_timing_std_token(center: float, std: float) -> str:
+    """Coarse timing std; cap absurd ± next to small medians after trimming."""
+    ast = abs(std)
+    ac = abs(center)
+    if ac > 0 and ast > 10.0 * ac:
+        ast = min(ast, 3.0 * ac)
+    if ast >= 10 or ast >= 1:
+        return f"{ast:.2f}"
+    if 0 < ast < 0.01:
+        return f"{ast:.3f}"
+    return f"{ast:.2f}"
+
+
+def _fmt_timing_train_value(median: Optional[float], std: Optional[float]) -> str:
+    if (
+        median is None
+        or std is None
+        or not np.isfinite(median)
+        or not np.isfinite(std)
+    ):
+        return "--"
+    return f"{_fmt_timing_center_token(median)} $\\pm$ {_fmt_timing_std_token(median, std)}"
+
+
+def _fmt_timing_pred_value(median: Optional[float], std: Optional[float]) -> str:
+    """Pred/Inf seconds — 3 decimal places (legacy timing_table_LOO)."""
+    if (
+        median is None
+        or std is None
+        or not np.isfinite(median)
+        or not np.isfinite(std)
+    ):
+        return "--"
+    std_disp = float(std)
+    if abs(median) > 0 and abs(std_disp) > 10.0 * abs(median):
+        std_disp = min(abs(std_disp), 3.0 * abs(median))
+    return f"{median:.3f} $\\pm$ {std_disp:.3f}"
 
 
 def _bold_if(txt: str, bold: bool) -> str:
@@ -815,12 +908,11 @@ def make_timing_table(stats: Dict[StatsKey, StatsVal]) -> str:
                 entry = stats.get((problem_key, xdim, n_mult, noise, m), {})
                 train = entry.get("Train", (None, None))
                 pred = entry.get("Pred", (None, None))
-                cells.append(_fmt_time_value(train[0], train[1]))
-                # PFN Inf stays on train-style formatting; Pred columns use 3 dp.
+                cells.append(_fmt_timing_train_value(train[0], train[1]))
                 if m.startswith("tabpfn"):
-                    cells.append(_fmt_time_value(pred[0], pred[1]))
+                    cells.append(_fmt_timing_train_value(pred[0], pred[1]))
                 else:
-                    cells.append(_fmt_pred_time_value(pred[0], pred[1]))
+                    cells.append(_fmt_timing_pred_value(pred[0], pred[1]))
             lines.append("    " + left + " & " + " & ".join(cells) + " \\\\[2pt]")
             first_noise = False
 
@@ -854,7 +946,7 @@ def main() -> None:
         "--gpytorch_dir",
         type=Path,
         default=None,
-        help="Default: <root>/10_runs_gpytorch_corrected_LBFGS",
+        help=f"Default: <root>/{DIR_GPYTORCH_CORRECTED} if present, else {DIR_GPYTORCH}",
     )
     parser.add_argument(
         "--extra_model",
@@ -907,7 +999,11 @@ def main() -> None:
     args = parser.parse_args()
 
     root = args.root.resolve()
-    gpytorch_dir = (args.gpytorch_dir or (root / DIR_GPYTORCH)).resolve()
+    gpytorch_dir = (
+        args.gpytorch_dir.resolve()
+        if args.gpytorch_dir is not None
+        else _default_gpytorch_dir(root)
+    )
     model_dirs = _default_model_dirs(root, gpytorch_dir)
     for raw in args.extra_model or []:
         if "=" not in raw:

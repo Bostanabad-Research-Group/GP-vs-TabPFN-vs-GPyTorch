@@ -369,8 +369,6 @@ def main() -> int:
             str(UTILS / "IDETC_create_tables.py"),
             "--root",
             str(BENCH),
-            "--gpytorch_dir",
-            str(BENCH / "10_runs_gpytorch"),
             "--extra_model",
             f"GP+ (MAP)={MAP_DIR}",
             "--regression_out",
