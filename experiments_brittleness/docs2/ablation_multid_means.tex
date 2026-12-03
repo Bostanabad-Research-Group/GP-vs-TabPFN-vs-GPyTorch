@@ -1,0 +1,63 @@
+% Required in main preamble: \usepackage{booktabs,graphicx}
+\begin{table*}[!t]
+\centering
+\caption{Multi-D additive ablation. Each cell: RRMSE / NIS / $t$. Lower is better. Bold = best within metric on the row (all ties). RRMSE, NIS, and $t$ are 10-seed means.}
+\label{tab:ablation-multid}
+\begingroup
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Problem & $N$ & $D_x$ & Noise & G0 & L & LS & P \\
+\midrule
+Buckling & $5D_x$ & 4 & 0.002 & 0.759 / 9.48 / 4.28 & 0.727 / \textbf{9.21} / \textbf{3.14} & \textbf{0.726} / \textbf{9.21} / 3.67 & 0.799 / 10.2 / 3.87 \\
+ &  &  & 0.08 & 0.815 / 9.31 / 5.01 & \textbf{0.768} / 9.30 / 3.43 & \textbf{0.768} / 9.30 / \textbf{3.34} & 0.771 / \textbf{8.65} / 4.18 \\
+ & $20D_x$ & 4 & 0.002 & \textbf{0.252} / \textbf{1.39} / 10.4 & 0.269 / 1.40 / \textbf{3.79} & 0.269 / 1.40 / 4.40 & 0.274 / 1.44 / 5.47 \\
+ &  &  & 0.08 & \textbf{0.347} / \textbf{2.01} / 8.46 & 0.357 / 2.07 / \textbf{4.13} & 0.357 / 2.07 / 4.42 & 0.373 / 2.07 / 5.63 \\
+\midrule
+Borehole & $5D_x$ & 8 & 0.002 & 0.0281 / 0.136 / 7.80 & \textbf{0.0266} / \textbf{0.134} / \textbf{2.34} & 0.0271 / 0.14 / 2.45 & 0.0274 / 0.143 / 4.66 \\
+ &  &  & 0.08 & 0.135 / 0.915 / 7.26 & 0.146 / 1.14 / \textbf{3.54} & 0.146 / 1.14 / 3.82 & \textbf{0.126} / \textbf{0.68} / 5.25 \\
+ & $20D_x$ & 8 & 0.002 & 0.00757 / 0.0537 / 8.47 & \textbf{0.00454} / \textbf{0.0228} / \textbf{3.20} & \textbf{0.00454} / \textbf{0.0228} / 3.39 & \textbf{0.00454} / \textbf{0.0228} / 5.67 \\
+ &  &  & 0.08 & \textbf{0.0907} / \textbf{0.421} / 15.1 & 0.0909 / 0.422 / \textbf{3.77} & 0.0909 / 0.423 / 4.21 & 0.0909 / 0.423 / 6.64 \\
+\midrule
+Wing Weight & $5D_x$ & 10 & 0.002 & 0.0423 / 0.298 / 15.9 & \textbf{0.0413} / 0.311 / 3.71 & 0.0424 / \textbf{0.292} / \textbf{2.64} & 0.0418 / 0.300 / 5.68 \\
+ &  &  & 0.08 & 0.12 / 0.685 / 17.2 & 0.115 / 0.578 / 4.45 & 0.115 / 0.578 / \textbf{3.17} & \textbf{0.114} / \textbf{0.554} / 5.99 \\
+ & $20D_x$ & 10 & 0.002 & 0.00903 / 0.0533 / 14.6 & 0.00585 / 0.0279 / 4.83 & \textbf{0.00584} / \textbf{0.0278} / \textbf{4.07} & \textbf{0.00584} / \textbf{0.0278} / 7.41 \\
+ &  &  & 0.08 & \textbf{0.0922} / \textbf{0.428} / 40.5 & 0.0923 / 0.429 / 5.92 & 0.0923 / 0.429 / \textbf{5.49} & 0.0923 / 0.429 / 10.2 \\
+\midrule
+Ackley & $5D_x$ & 20 & 0.002 & \textbf{0.462} / \textbf{2.56} / 6.72 & 0.468 / 2.60 / \textbf{6.28} & \textbf{0.462} / \textbf{2.56} / 6.67 & 0.476 / 2.72 / 13.1 \\
+ &  &  & 0.08 & \textbf{0.472} / \textbf{2.63} / 6.40 & \textbf{0.472} / \textbf{2.63} / \textbf{6.09} & \textbf{0.472} / \textbf{2.63} / 7.03 & 0.476 / 2.67 / 13.027 \\
+ & $20D_x$ & 20 & 0.002 & \textbf{0.249} / \textbf{1.24} / \textbf{9.64} & \textbf{0.249} / \textbf{1.24} / 15.7 & \textbf{0.249} / \textbf{1.24} / 14.2 & \textbf{0.249} / \textbf{1.24} / 45.6 \\
+ &  &  & 0.08 & \textbf{0.268} / \textbf{1.32} / \textbf{10.1} & \textbf{0.268} / \textbf{1.32} / 16.1 & \textbf{0.268} / \textbf{1.32} / 14.037 & \textbf{0.268} / \textbf{1.32} / 48.7 \\
+\midrule
+Griewank & $5D_x$ & 20 & 0.002 & \textbf{0.79} / \textbf{5.23} / 12.6 & 0.815 / 5.70 / \textbf{7.45} & 0.83 / 5.88 / 7.88 & 0.879 / 6.50 / 11.5 \\
+ &  &  & 0.08 & \textbf{0.785} / \textbf{5.20} / 14.7 & 0.811 / 5.63 / \textbf{7.51} & 0.809 / 5.60 / 8.26 & 0.848 / 5.91 / 11.8 \\
+ & $20D_x$ & 20 & 0.002 & \textbf{0.0032} / 0.0658 / 14.9 & 0.00373 / \textbf{0.0636} / \textbf{14.7} & 0.00373 / \textbf{0.0636} / 17.2 & 0.00373 / \textbf{0.0636} / 56.3 \\
+ &  &  & 0.08 & \textbf{0.128} / \textbf{0.611} / \textbf{8.50} & 0.137 / 0.774 / 16.2 & \textbf{0.128} / \textbf{0.611} / 18.4 & 0.131 / 0.624 / 53.6 \\
+\midrule
+Zakharov & $5D_x$ & 20 & 0.002 & 0.594 / 4.57 / 24.5 & \textbf{0.593} / \textbf{4.56} / \textbf{7.83} & \textbf{0.593} / \textbf{4.56} / 8.81 & 0.625 / 5.03 / 11.3 \\
+ &  &  & 0.08 & 0.615 / 4.68 / 22.4 & \textbf{0.611} / \textbf{4.55} / \textbf{7.68} & 0.616 / 4.67 / 8.37 & 0.65 / 5.21 / 11.7 \\
+ & $20D_x$ & 20 & 0.002 & \textbf{0.242} / \textbf{1.36} / 42.9 & \textbf{0.242} / \textbf{1.36} / 34.9 & \textbf{0.242} / \textbf{1.36} / \textbf{24.9} & \textbf{0.242} / \textbf{1.36} / 49.2 \\
+ &  &  & 0.08 & 0.276 / \textbf{1.52} / 45.7 & \textbf{0.275} / \textbf{1.52} / 38.1 & \textbf{0.275} / \textbf{1.52} / \textbf{21.015} & \textbf{0.275} / \textbf{1.52} / 50.8 \\
+\midrule
+Ackley & $5D_x$ & 40 & 0.002 & 1.002 / 4.74 / \textbf{0.821} & \textbf{0.453} / \textbf{2.35} / 17.8 & \textbf{0.453} / \textbf{2.35} / 15.1 & 0.463 / 2.46 / 26.5 \\
+ &  &  & 0.08 & 1.002 / 4.73 / \textbf{0.788} & \textbf{0.462} / \textbf{2.40} / 17.8 & \textbf{0.462} / \textbf{2.40} / 13.6 & 0.465 / 2.43 / 26.1 \\
+ & $20D_x$ & 40 & 0.002 & 1.001 / 4.76 / \textbf{4.52} & \textbf{0.257} / \textbf{1.24} / 66.2 & \textbf{0.257} / \textbf{1.24} / 60.959 & \textbf{0.257} / \textbf{1.24} / 303.100 \\
+ &  &  & 0.08 & 1.001 / 4.76 / \textbf{4.38} & \textbf{0.276} / \textbf{1.34} / 68.2 & \textbf{0.276} / \textbf{1.34} / 64.4 & \textbf{0.276} / \textbf{1.34} / 314.696 \\
+\midrule
+Dixon-Price & $5D_x$ & 40 & 0.002 & 1.002 / 4.71 / \textbf{0.800} & 0.656 / 3.60 / 29.2 & \textbf{0.648} / \textbf{3.49} / 26.1 & 0.671 / 3.67 / 30.1 \\
+ &  &  & 0.08 & 1.002 / 4.72 / \textbf{0.800} & \textbf{0.666} / \textbf{3.64} / 27.9 & 0.674 / 3.75 / 24.6 & 0.701 / 3.86 / 32.1 \\
+ & $20D_x$ & 40 & 0.002 & 1.001 / 4.71 / \textbf{4.44} & \textbf{0.382} / \textbf{1.77} / 410.229 & \textbf{0.382} / \textbf{1.77} / 296.176 & 0.386 / 1.80 / 534.623 \\
+ &  &  & 0.08 & 1.001 / 4.71 / \textbf{4.42} & \textbf{0.394} / \textbf{1.82} / 375.061 & \textbf{0.394} / \textbf{1.82} / 288.889 & 0.398 / 1.84 / 563.738 \\
+\bottomrule
+\end{tabular}%
+}
+\endgroup
+\par\smallskip
+\begin{minipage}{\textwidth}
+\footnotesize\raggedright
+\textbf{Notes:} G0: GPyTorch-style defaults; L: G0 + $\log_{10}$; LS: L + SoftClamp; P: full GP+.
+\end{minipage}
+\end{table*}

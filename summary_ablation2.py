@@ -8,6 +8,7 @@ init_nugget_summary_onedim2_noise.tex and init_nugget_summary_multid2_noise.tex
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import statistics
@@ -62,28 +63,38 @@ NAMES = {
     "dixon_price": "Dixon-Price",
 }
 BAND = 0.001
-NOTE_HEAD = (
-    r"Count $N/16$ is the median over seeds of how many of the 16 restarts have "
-    r"$|\mathrm{NLL}-\min\mathrm{NLL}|\le 0.001$. "
-    r"NLL is median$\pm$std over the 10 seeds of the selected (lowest-NLL) restart's "
-    r"train NLL. "
-)
-NOTE_NUGGET = NOTE_HEAD + (
-    r"Nugget is median$\pm$std over the 10 seeds of the selected (lowest-NLL) restart's "
-    r"trained noise variance, in standardized-$y$ units for every arm. "
-    r"RRMSE is the median selected-best."
-)
-NOTE_NOISE = NOTE_HEAD + (
-    r"$\hat\sigma/\sigma_y$ is median$\pm$std over the 10 seeds of the selected (lowest-NLL) "
-    r"restart's learned noise std, $\sqrt{\text{nugget}}\cdot\mathrm{std}(y_{\text{train}})$, "
-    r"divided by the std of the noiseless test targets. "
-    r"The data noise is Noise $\times$ that std, so a perfect fit reads the Noise column. "
-    r"RRMSE is the median selected-best."
-)
-COLUMNS = {
-    "nugget": ("nugget", "nuggets", NOTE_NUGGET),
-    "noise": (r"$\hat\sigma/\sigma_y$", "noise_fracs", NOTE_NOISE),
-}
+
+
+def note_head(aggregate: str) -> str:
+    center = "median" if aggregate == "median" else "mean"
+    return (
+        rf"Count $N/16$ is the {center} over seeds of how many of the 16 restarts have "
+        r"$|\mathrm{NLL}-\min\mathrm{NLL}|\le 0.001$. "
+        rf"NLL is {center}$\pm$std over the 10 seeds of the selected (lowest-NLL) restart's "
+        r"train NLL. "
+    )
+
+
+def build_notes(aggregate: str) -> tuple[str, str, dict[str, tuple[str, str, str]]]:
+    head = note_head(aggregate)
+    center = "median" if aggregate == "median" else "mean"
+    note_nugget = head + (
+        rf"Nugget is {center}$\pm$std over the 10 seeds of the selected (lowest-NLL) restart's "
+        r"trained noise variance, in standardized-$y$ units for every arm. "
+        rf"RRMSE is the {center} selected-best."
+    )
+    note_noise = head + (
+        rf"$\hat\sigma/\sigma_y$ is {center}$\pm$std over the 10 seeds of the selected (lowest-NLL) "
+        r"restart's learned noise std, $\sqrt{\text{nugget}}\cdot\mathrm{std}(y_{\text{train}})$, "
+        r"divided by the std of the noiseless test targets. "
+        r"The data noise is Noise $\times$ that std, so a perfect fit reads the Noise column. "
+        rf"RRMSE is the {center} selected-best."
+    )
+    columns = {
+        "nugget": ("nugget", "nuggets", note_nugget),
+        "noise": (r"$\hat\sigma/\sigma_y$", "noise_fracs", note_noise),
+    }
+    return note_nugget, note_noise, columns
 _CLEAN_STD = {}
 
 
@@ -194,15 +205,15 @@ def fmt_count(v):
     return f"{v:g}/16"
 
 
-def fmt_pm(xs):
+def fmt_pm(xs, aggregate: str = "median"):
     xs = [float(v) for v in xs if _finite(v)]
     if not xs:
         return "--"
-    mid = statistics.median(xs)
+    center = statistics.median(xs) if aggregate == "median" else statistics.mean(xs)
     if len(xs) < 2:
-        return fmt_compact(mid)
+        return fmt_compact(center)
     sd = statistics.stdev(xs)
-    return f"{fmt_compact(mid)}+/-{fmt_compact(sd)}"
+    return f"{fmt_compact(center)}+/-{fmt_compact(sd)}"
 
 
 def load(folder, arms):
@@ -262,15 +273,23 @@ def load(folder, arms):
     return groups
 
 
-def _arm_stats(seeds):
+def _center(vals, aggregate: str):
+    if not vals:
+        return None
+    if aggregate == "median":
+        return statistics.median(vals)
+    return statistics.mean(vals)
+
+
+def _arm_stats(seeds, aggregate: str = "median"):
     counts = [s["n_close"] for s in seeds if s["n_close"] is not None]
     rrmses = [s["rrmse"] for s in seeds if _finite(s["rrmse"])]
     nlls = [s["selected_nll"] for s in seeds if _finite(s.get("selected_nll"))]
     nuggets = [s["selected_nugget"] for s in seeds if _finite(s["selected_nugget"])]
     noise_fracs = [s["noise_frac"] for s in seeds if _finite(s.get("noise_frac"))]
     return {
-        "count": statistics.median(counts) if counts else None,
-        "rrmse": statistics.median(rrmses) if rrmses else None,
+        "count": _center(counts, aggregate),
+        "rrmse": _center(rrmses, aggregate),
         "nlls": nlls,
         "nuggets": nuggets,
         "noise_fracs": noise_fracs,
@@ -288,15 +307,18 @@ def attach_noise_fraction(groups):
     return groups
 
 
-def table_tex(groups, arms, order, caption, label, column="nugget"):
-    col_head, col_key, note = COLUMNS[column]
+def table_tex(
+    groups, arms, order, caption, label, column="nugget", columns=None, aggregate="median"
+):
+    columns = columns or build_notes(aggregate)[2]
+    col_head, col_key, note = columns[column]
     by_key = defaultdict(dict)
     for (prob, dim, n, noise), seeds in groups.items():
         per_cfg = defaultdict(list)
         for seed in seeds:
             per_cfg[seed["cfg"]].append(seed)
         by_key[(prob, dim, n, noise)] = {
-            cfg: _arm_stats(items) for cfg, items in per_cfg.items()
+            cfg: _arm_stats(items, aggregate) for cfg, items in per_cfg.items()
         }
 
     rank = {key: i for i, key in enumerate(order)}
@@ -380,8 +402,8 @@ def table_tex(groups, arms, order, caption, label, column="nugget"):
                 continue
             cells.append(fmt_count(st["count"]))
             cells.append(rrmse_cell(st["rrmse"]))
-            cells.append(fmt_pm(st["nlls"]))
-            cells.append(fmt_pm(st[col_key]))
+            cells.append(fmt_pm(st["nlls"], aggregate))
+            cells.append(fmt_pm(st[col_key], aggregate))
             if len(st["nlls"]) != 10 or len(st[col_key]) != 10 or st["n_seeds"] != 10:
                 odd_pools.append(
                     (prob, dim, n, noise, lab, st["n_seeds"], len(st["nlls"]), len(st[col_key]))
@@ -435,10 +457,25 @@ def keep_multid_only(groups):
     return {k: v for k, v in groups.items() if (k[0], k[1]) in allowed}
 
 
+def _out_name(stem: str, aggregate: str) -> str:
+    if aggregate == "median":
+        return f"{stem}.tex"
+    return f"{stem}_mean.tex"
+
+
 def main():
-    oned = attach_noise_fraction(load(ONED, ARMS_1D))
+    p = argparse.ArgumentParser(description="Init/nugget ablation summary tables from fullbench JSON.")
+    p.add_argument("--aggregate", choices=("median", "mean"), default="median")
+    p.add_argument("--docs", type=Path, default=DOCS)
+    p.add_argument("--oned", type=Path, default=ONED)
+    p.add_argument("--mult", type=Path, default=MULT)
+    args = p.parse_args()
+    _, _, columns = build_notes(args.aggregate)
+
+    args.docs.mkdir(parents=True, exist_ok=True)
+    oned = attach_noise_fraction(load(args.oned, ARMS_1D))
     mult = attach_noise_fraction(
-        keep_multid_only(without_zero_noise(load(MULT, ARMS_MD)))
+        keep_multid_only(without_zero_noise(load(args.mult, ARMS_MD)))
     )
     jobs = [
         (
@@ -447,7 +484,7 @@ def main():
             ORDER_1D,
             r"1D init and nugget summary. Each arm: $N/16$, selected-best RRMSE, NLL, nugget.",
             "tab:init-nugget-onedim",
-            DOCS / "init_nugget_summary_onedim2.tex",
+            args.docs / _out_name("init_nugget_summary_onedim2", args.aggregate),
             "nugget",
         ),
         (
@@ -456,7 +493,7 @@ def main():
             ORDER_MD,
             r"Multi-D init and nugget summary. Each arm: $N/16$, selected-best RRMSE, NLL, nugget.",
             "tab:init-nugget-multid",
-            DOCS / "init_nugget_summary_multid2.tex",
+            args.docs / _out_name("init_nugget_summary_multid2", args.aggregate),
             "nugget",
         ),
         (
@@ -466,7 +503,7 @@ def main():
             r"1D init and learned-noise summary. Each arm: $N/16$, selected-best RRMSE, NLL, "
             r"learned noise std relative to the output std.",
             "tab:init-noise-onedim",
-            DOCS / "init_nugget_summary_onedim2_noise.tex",
+            args.docs / _out_name("init_nugget_summary_onedim2_noise", args.aggregate),
             "noise",
         ),
         (
@@ -476,14 +513,17 @@ def main():
             r"Multi-D init and learned-noise summary. Each arm: $N/16$, selected-best RRMSE, NLL, "
             r"learned noise std relative to the output std.",
             "tab:init-noise-multid",
-            DOCS / "init_nugget_summary_multid2_noise.tex",
+            args.docs / _out_name("init_nugget_summary_multid2_noise", args.aggregate),
             "noise",
         ),
     ]
     for groups, arms, order, caption, label, path, column in jobs:
-        text, n_rows, odd = table_tex(groups, arms, order, caption, label, column)
+        text, n_rows, odd = table_tex(
+            groups, arms, order, caption, label, column, columns=columns, aggregate=args.aggregate
+        )
         _check(path, text)
         path.write_text(text, encoding="utf-8")
+        print(f"aggregate={args.aggregate}")
         print(f"Wrote {path} ({n_rows} rows)")
         if odd:
             print(f"  rows whose pool is not 10 seeds: {len(odd)}")
