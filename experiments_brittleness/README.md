@@ -61,5 +61,11 @@ python run_suite.py --onedim --lml --yes --results-dir results\onedim_additive_<
 
 ## Logging
 
-Per-restart `nll` + `noise` (nugget) are written for GPyTorch (G0/G1) and GP+
-arms into cell JSON + `restarts.jsonl`. Aggregate with `make_table.py`.
+Per-restart fields are written for GPyTorch (G0/G1) and GP+ arms into cell JSON +
+`restarts.jsonl`: `nll`, `noise` / `noise_init`, and (GP+ only) lengthscale /
+outputscale snapshots (`outputscale`, `raw_outputscale`, `lengthscales`,
+`raw_lengthscales`, optional `cont_lengthscale_*` / `*_init` counterparts).
+GP+ cells also get a sidecar `{slug}_GP_Trainer_Analysis.json` with full
+`initial_parameters` / `final_parameters` per init (same shape as
+`experiments_regression` trainer analysis). Aggregate with `make_table.py`;
+init–θ agreement audits: `audit_init_agreement.py`.
