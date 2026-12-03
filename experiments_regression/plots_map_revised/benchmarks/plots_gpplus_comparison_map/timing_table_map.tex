@@ -5,10 +5,9 @@
     \renewcommand{\arraystretch}{0.9}
     \tiny
     \caption{Training and inference time (median $\pm$ std) for GP+, GP+ (MAP), GP+ (PE), GP+ (LOO), PFN 2.5, PFN 2.0, and GPyTorch across benchmark problems.}
-    \resizebox{\linewidth}{!}{%
-    \begin{tabular}{c|c|c|c@{\hspace{4pt}}|c|c|c|c|c|c|c|c|c|c|c|c|c|c}
+    \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}>{\centering\arraybackslash}p{1.10cm}>{\centering\arraybackslash}p{0.32cm}>{\centering\arraybackslash}p{0.26cm}>{\centering\arraybackslash}p{0.38cm}@{\hspace{4pt}}|c|c|c|c|c|c|c|c|c|c|c|c|c|c}
     \toprule
-    \multicolumn{4}{c|}{} & \multicolumn{2}{c|}{\textbf{GP+}} & \multicolumn{2}{c|}{\textbf{GP+ (MAP)}} & \multicolumn{2}{c|}{\textbf{GP+ (PE)}} & \multicolumn{2}{c|}{\textbf{GP+ (LOO)}} & \multicolumn{2}{c|}{\textbf{PFN 2.5}} & \multicolumn{2}{c|}{\textbf{PFN 2.0}} & \multicolumn{2}{c}{\textbf{GPyTorch}} \\
+    \multicolumn{4}{c}{} & \multicolumn{2}{c|}{\textbf{GP+}} & \multicolumn{2}{c|}{\textbf{GP+ (MAP)}} & \multicolumn{2}{c|}{\textbf{GP+ (PE)}} & \multicolumn{2}{c|}{\textbf{GP+ (LOO)}} & \multicolumn{2}{c|}{\textbf{PFN 2.5}} & \multicolumn{2}{c|}{\textbf{PFN 2.0}} & \multicolumn{2}{c}{\textbf{GPyTorch}} \\
     \midrule
     \textbf{Problem} & \textbf{N} & \textbf{D$_x$} & \textbf{Noise} & \textbf{Train (s)} & \textbf{Pred (s)} & \textbf{Train (s)} & \textbf{Pred (s)} & \textbf{Train (s)} & \textbf{Pred (s)} & \textbf{Train (s)} & \textbf{Pred (s)} & \textbf{Fit (s)} & \textbf{Inf (s)} & \textbf{Fit (s)} & \textbf{Inf (s)} & \textbf{Train (s)} & \textbf{Pred (s)} \\
     \midrule
@@ -57,7 +56,6 @@
     \textbf{Rosenbrock} & \textbf{20D$_x$} & \textbf{80} & 0.002 & 197.26 $\pm$ 254.17 & 0.315 $\pm$ 0.014 & 183.13 $\pm$ 28.89 & 0.336 $\pm$ 1.019 & 2136.47 $\pm$ 4947.49 & 4.602 $\pm$ 0.173 & 554.87 $\pm$ 148.11 & 1.514 $\pm$ 0.043 & 0.55 $\pm$ 0.33 & 17.88 $\pm$ 1.10 & 0.96 $\pm$ 0.02 & 47.17 $\pm$ 0.25 & 25.36 $\pm$ 6.21 & 0.356 $\pm$ 0.625 \\[2pt]
      &  &  & 0.08 & 187.60 $\pm$ 239.83 & 0.313 $\pm$ 0.019 & 183.53 $\pm$ 29.20 & 0.343 $\pm$ 1.012 & 2536.21 $\pm$ 4600.47 & 4.543 $\pm$ 0.089 & 594.46 $\pm$ 158.83 & 1.502 $\pm$ 0.046 & 0.53 $\pm$ 0.03 & 18.13 $\pm$ 0.49 & 0.96 $\pm$ 0.03 & 47.15 $\pm$ 0.03 & 25.68 $\pm$ 5.38 & 0.324 $\pm$ 0.021 \\[2pt]
     \bottomrule
-    \end{tabular}%
-    }
+    \end{tabular*}
     \label{tab timing loo}
 \end{table*}
