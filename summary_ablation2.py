@@ -16,9 +16,10 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-REPO = Path(r"C:\Users\kianb\Repos\GP-vs-TabPFN-vs-GPyTorch")
+REPO = Path(__file__).resolve().parent
 ROOT = REPO / "experiments_brittleness" / "results"
 DOCS = REPO / "experiments_brittleness" / "docs"
+DOCS2 = REPO / "experiments_brittleness" / "docs2"
 ONED = ROOT / "onedim_fullbench_20261123_165005"
 MULT = ROOT / "multid_fullbench_20261123_165005"
 
@@ -48,20 +49,9 @@ ORDER_MD = [
     ("ackley", 40),
     ("dixon_price", 40),
 ]
-NAMES = {
-    "chirp": "chirp",
-    "damped_sine": "damped sine",
-    "discontinuity": "discontinuity",
-    "localized_bump": "localized bump",
-    "triangle_wave": "triangle wave",
-    "buckling": "Buckling",
-    "borehole": "Borehole",
-    "wing": "Wing Weight",
-    "ackley": "Ackley",
-    "griewank": "Griewank",
-    "zakharov": "Zakharov",
-    "dixon_price": "Dixon-Price",
-}
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from experiments_brittleness.problem_display import problem_tex_name  # noqa: E402
 BAND = 0.001
 
 
@@ -213,7 +203,7 @@ def fmt_pm(xs, aggregate: str = "median"):
     if len(xs) < 2:
         return fmt_compact(center)
     sd = statistics.stdev(xs)
-    return f"{fmt_compact(center)}+/-{fmt_compact(sd)}"
+    return f"{fmt_compact(center)} $\\pm$ {fmt_compact(sd)}"
 
 
 def load(folder, arms):
@@ -390,7 +380,7 @@ def table_tex(
 
         show_nd = n != prev_n
         prev_n = n
-        prob_cell = NAMES.get(prob, str(prob).replace("_", " ")) if row_in_block == 0 else ""
+        prob_cell = problem_tex_name(prob) if row_in_block == 0 else ""
         n_cell = fmt_n_dx(n, dim) if show_nd else ""
         d_cell = fmt_n(dim) if show_nd else ""
         row_in_block += 1
@@ -463,13 +453,37 @@ def _out_name(stem: str, aggregate: str) -> str:
     return f"{stem}_mean.tex"
 
 
+def _slash_caption(kind: str, aggregate: str) -> str:
+    center = "median" if aggregate == "median" else "mean"
+    return (
+        rf"{kind} init and nugget summary. Each arm: $N/16$, selected-best RRMSE, "
+        rf"NLL ({center} $\pm$ std over 10 seeds), nugget ({center} $\pm$ std over 10 seeds)."
+    )
+
+
+def _slash_caption_noise(kind: str, aggregate: str) -> str:
+    center = "median" if aggregate == "median" else "mean"
+    return (
+        rf"{kind} init and learned-noise summary. Each arm: $N/16$, selected-best RRMSE, "
+        rf"NLL ({center} $\pm$ std over 10 seeds), "
+        rf"learned noise std relative to the output std ({center} $\pm$ std over 10 seeds)."
+    )
+
+
 def main():
     p = argparse.ArgumentParser(description="Init/nugget ablation summary tables from fullbench JSON.")
     p.add_argument("--aggregate", choices=("median", "mean"), default="median")
-    p.add_argument("--docs", type=Path, default=DOCS)
+    p.add_argument(
+        "--docs",
+        type=Path,
+        default=None,
+        help="Output folder (default: docs for median, docs2 for mean).",
+    )
     p.add_argument("--oned", type=Path, default=ONED)
     p.add_argument("--mult", type=Path, default=MULT)
     args = p.parse_args()
+    if args.docs is None:
+        args.docs = DOCS if args.aggregate == "median" else DOCS2
     _, _, columns = build_notes(args.aggregate)
 
     args.docs.mkdir(parents=True, exist_ok=True)
@@ -482,7 +496,7 @@ def main():
             oned,
             ARMS_1D,
             ORDER_1D,
-            r"1D init and nugget summary. Each arm: $N/16$, selected-best RRMSE, NLL, nugget.",
+            _slash_caption("1D", args.aggregate),
             "tab:init-nugget-onedim",
             args.docs / _out_name("init_nugget_summary_onedim2", args.aggregate),
             "nugget",
@@ -491,7 +505,7 @@ def main():
             mult,
             ARMS_MD,
             ORDER_MD,
-            r"Multi-D init and nugget summary. Each arm: $N/16$, selected-best RRMSE, NLL, nugget.",
+            _slash_caption("Multi-D", args.aggregate),
             "tab:init-nugget-multid",
             args.docs / _out_name("init_nugget_summary_multid2", args.aggregate),
             "nugget",
@@ -500,8 +514,7 @@ def main():
             oned,
             ARMS_1D,
             ORDER_1D,
-            r"1D init and learned-noise summary. Each arm: $N/16$, selected-best RRMSE, NLL, "
-            r"learned noise std relative to the output std.",
+            _slash_caption_noise("1D", args.aggregate),
             "tab:init-noise-onedim",
             args.docs / _out_name("init_nugget_summary_onedim2_noise", args.aggregate),
             "noise",
@@ -510,8 +523,7 @@ def main():
             mult,
             ARMS_MD,
             ORDER_MD,
-            r"Multi-D init and learned-noise summary. Each arm: $N/16$, selected-best RRMSE, NLL, "
-            r"learned noise std relative to the output std.",
+            _slash_caption_noise("Multi-D", args.aggregate),
             "tab:init-noise-multid",
             args.docs / _out_name("init_nugget_summary_multid2_noise", args.aggregate),
             "noise",

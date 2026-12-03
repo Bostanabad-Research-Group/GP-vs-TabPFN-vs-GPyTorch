@@ -1,12 +1,17 @@
 import argparse
 import json
 import statistics
+import sys
 from pathlib import Path
 from collections import defaultdict
 
-REPO = Path(r"C:\Users\kianb\Repos\GP-vs-TabPFN-vs-GPyTorch")
+REPO = Path(__file__).resolve().parent
 ROOT = REPO / "experiments_brittleness" / "results"
 DOCS = REPO / "experiments_brittleness" / "docs"
+DOCS2 = REPO / "experiments_brittleness" / "docs2"
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from experiments_brittleness.problem_display import problem_tex_name  # noqa: E402
 ONED = ROOT / "onedim_fullbench_20261123_165005"
 MULT = ROOT / "multid_fullbench_20261123_165005"
 
@@ -106,8 +111,6 @@ def fmt_noise(v):
     return f"{v:g}"
 
 
-def tex_name(prob):
-    return str(prob).replace("_", " ")
 
 
 def table_tex(rows, arms, caption, label, notes, agg):
@@ -175,7 +178,7 @@ def table_tex(rows, arms, caption, label, notes, agg):
         ]
         show_nd = n != prev_n
         prev_n = n
-        prob_cell = tex_name(prob) if row_in_block == 0 else ""
+        prob_cell = problem_tex_name(prob) if row_in_block == 0 else ""
         n_cell = fmt_n_dx(n, dim) if show_nd else ""
         d_cell = fmt_n(dim) if show_nd else ""
         row_in_block += 1
@@ -210,17 +213,6 @@ MULTI_ORDER = [
     ("ackley", 40),
     ("dixon_price", 40),
 ]
-MULTI_NAMES = {
-    "buckling": "Buckling",
-    "borehole": "Borehole",
-    "wing": "Wing Weight",
-    "ackley": "Ackley",
-    "griewank": "Griewank",
-    "zakharov": "Zakharov",
-    "dixon_price": "Dixon-Price",
-}
-
-
 def table_tex_multi(rows, arms, caption, label, notes, agg):
     """Problem order and $N$/$D_x$ layout match the benchmark table."""
     labels = [lab for lab, _ in arms]
@@ -300,7 +292,7 @@ def table_tex_multi(rows, arms, caption, label, notes, agg):
             ]
             show_nd = n != prev_n
             prev_n = n
-            prob_cell = MULTI_NAMES.get(prob, tex_name(prob)) if si == 0 else ""
+            prob_cell = problem_tex_name(prob) if si == 0 else ""
             n_cell = fmt_n_dx(n, dim) if show_nd else ""
             d_cell = fmt_n(dim) if show_nd else ""
             lines.append(
@@ -329,16 +321,31 @@ def _agg_word(aggregate):
     return "medians" if aggregate == "median" else "means"
 
 
+def _slash_caption(kind: str, aggregate: str, extra: str = "") -> str:
+    center = "median" if aggregate == "median" else "mean"
+    base = (
+        rf"{kind}. Each cell: RRMSE / NIS / $t$ ({center} over 10 seeds). "
+        r"Lower is better. Bold = best within metric on the row (all ties)."
+    )
+    return base + extra
+
+
 def main():
     p = argparse.ArgumentParser(description="RRMSE/NIS/time ablation tables from fullbench JSON.")
     p.add_argument("--aggregate", choices=("median", "mean"), default="median")
-    p.add_argument("--docs", type=Path, default=DOCS)
+    p.add_argument(
+        "--docs",
+        type=Path,
+        default=None,
+        help="Output folder (default: docs for median, docs2 for mean).",
+    )
     p.add_argument("--oned", type=Path, default=ONED)
     p.add_argument("--mult", type=Path, default=MULT)
     args = p.parse_args()
+    if args.docs is None:
+        args.docs = DOCS if args.aggregate == "median" else DOCS2
     agg = aggregate_fn(args.aggregate)
     word = _agg_word(args.aggregate)
-    stat_phrase = "10-seed medians" if args.aggregate == "median" else "10-seed means"
 
     args.docs.mkdir(parents=True, exist_ok=True)
     suffix = "medians" if args.aggregate == "median" else "means"
@@ -346,11 +353,7 @@ def main():
     oned_tex, n1 = table_tex(
         load(args.oned),
         ARMS_1D,
-        caption=(
-            r"1D full-arm ablation ($N{=}20$). Each cell: RRMSE / NIS / $t$. "
-            r"Lower is better. Bold = best within metric on the row (all ties). "
-            rf"RRMSE, NIS, and $t$ are {stat_phrase}."
-        ),
+        caption=_slash_caption(r"1D full-arm ablation ($N{=}20$)", args.aggregate),
         label="tab:ablation-onedim-full",
         notes=(
             r"\textbf{Notes:} G0: ExactGP softplus defaults; S: SoftClamp alone;" "\n"
@@ -362,10 +365,10 @@ def main():
     mult_tex, n2 = table_tex_multi(
         load(args.mult),
         ARMS_MD,
-        caption=(
-            r"Multi-D additive ablation. Each cell: RRMSE / NIS / $t$. "
-            r"Lower is better. Bold = best within metric on the row (all ties). "
-            rf"RRMSE, NIS, and $t$ are {stat_phrase}."
+        caption=_slash_caption(
+            r"Multi-D additive ablation",
+            args.aggregate,
+            r" Ackley and Dixon--Price at $D_x{=}40$ use $N\in\{200,800\}$.",
         ),
         label="tab:ablation-multid",
         notes=(
