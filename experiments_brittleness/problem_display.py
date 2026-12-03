@@ -7,7 +7,7 @@ PROBLEM_DISPLAY = {
     "ackley": "Ackley",
     "griewank": "Griewank",
     "zakharov": "Zakharov",
-    "dixon_price": "Dixon-Price",
+    "dixon_price": "Dixon--Price",
     "rosenbrock": "Rosenbrock",
     "chirp": "Chirp",
     "damped_sine": "Damped Sine",

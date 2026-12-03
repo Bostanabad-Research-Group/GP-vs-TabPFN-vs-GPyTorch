@@ -1,0 +1,45 @@
+% Required in main preamble: \usepackage{booktabs,graphicx}
+\begin{table*}[!t]
+\centering
+\caption{1D full-arm ablation ($N{=}20$). Each cell: RRMSE / NIS / $t$ (mean over 10 seeds). Lower is better. Bold = best within metric on the row (all ties).}
+\label{tab:ablation-onedim-full}
+\begingroup
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+Problem & $N$ & $D_x$ & Noise & G0 & S & I & L & LS & LI & P \\
+\midrule
+Chirp & $20D_x$ & 1 & 0 & 0.946 / 4.11 / 1.50 & 0.884 / 4.32 / \textbf{1.23} & 0.883 / 4.42 / 1.70 & 0.871 / 4.38 / 1.99 & \textbf{0.85} / \textbf{3.90} / 2.15 & 0.863 / 4.21 / 2.13 & 0.87 / 4.31 / 2.06 \\
+ &  &  & 0.002 & 0.963 / \textbf{4.69} / 1.43 & 0.904 / 4.83 / \textbf{1.02} & \textbf{0.868} / 6.36 / 1.58 & 0.887 / 4.79 / 2.21 & 0.879 / 5.28 / 1.78 & 0.887 / 4.79 / 1.68 & 0.888 / 4.79 / 2.03 \\
+ &  &  & 0.08 & 0.952 / 4.58 / \textbf{1.05} & 0.86 / 4.49 / 1.37 & 0.859 / 5.25 / 1.98 & 0.87 / 5.48 / 1.88 & 0.895 / 5.96 / 1.94 & \textbf{0.857} / \textbf{4.32} / 1.96 & 0.864 / 4.61 / 1.83 \\
+\midrule
+Damped Sine & $20D_x$ & 1 & 0 & 0.484 / 3.22 / 2.52 & 0.217 / 1.51 / \textbf{1.11} & 0.575 / 6.16 / 1.61 & 0.244 / 2.48 / 2.68 & 0.331 / 2.01 / 2.21 & \textbf{0.171} / \textbf{1.15} / 1.85 & \textbf{0.171} / \textbf{1.15} / 2.22 \\
+ &  &  & 0.002 & 0.837 / 5.36 / 1.80 & 0.304 / 1.97 / \textbf{1.30} & 0.535 / 6.03 / 1.75 & 0.44 / 4.46 / 2.07 & 0.401 / 2.42 / 2.10 & \textbf{0.275} / \textbf{1.72} / 1.58 & \textbf{0.275} / \textbf{1.72} / 2.10 \\
+ &  &  & 0.08 & 0.894 / 5.71 / 1.59 & 0.419 / 2.87 / \textbf{1.18} & 0.616 / 6.60 / 1.75 & 0.604 / 6.55 / 1.94 & \textbf{0.407} / 2.74 / 2.10 & 0.471 / \textbf{2.72} / 1.52 & 0.414 / 2.81 / 2.05 \\
+\midrule
+Discontinuity & $20D_x$ & 1 & 0 & 0.17 / 1.57 / 1.30 & 0.167 / 1.50 / 1.58 & 0.151 / 1.42 / 1.99 & 0.151 / 1.43 / \textbf{1.24} & \textbf{0.15} / \textbf{1.40} / 1.90 & 0.167 / 1.51 / 2.02 & 0.166 / 1.52 / 1.66 \\
+ &  &  & 0.002 & \textbf{0.177} / \textbf{1.63} / 1.39 & 0.196 / 1.91 / 1.64 & 0.179 / 1.72 / 2.03 & 0.209 / 2.03 / \textbf{1.20} & 0.196 / 1.91 / 1.71 & 0.209 / 2.03 / 1.79 & 0.209 / 2.03 / 1.72 \\
+ &  &  & 0.08 & \textbf{0.186} / 1.32 / \textbf{0.822} & 0.188 / \textbf{1.29} / 1.41 & \textbf{0.186} / 1.32 / 1.79 & \textbf{0.186} / 1.32 / 0.996 & \textbf{0.186} / 1.32 / 1.49 & \textbf{0.186} / 1.32 / 1.80 & \textbf{0.186} / 1.32 / 1.50 \\
+\midrule
+Localized Bump & $20D_x$ & 1 & 0 & 0.424 / 4.13 / 2.08 & 0.397 / 3.97 / \textbf{1.41} & 0.468 / 4.35 / 1.68 & \textbf{0.394} / \textbf{3.90} / 1.90 & \textbf{0.394} / \textbf{3.90} / 2.17 & \textbf{0.394} / \textbf{3.90} / 2.21 & \textbf{0.394} / \textbf{3.90} / 1.86 \\
+ &  &  & 0.002 & 0.388 / 4.05 / 2.55 & 0.394 / \textbf{4.04} / \textbf{1.20} & \textbf{0.385} / 4.05 / 1.47 & 0.394 / \textbf{4.04} / 2.21 & 0.394 / \textbf{4.04} / 2.09 & 0.399 / 4.05 / 1.57 & 0.394 / \textbf{4.04} / 2.01 \\
+ &  &  & 0.08 & \textbf{0.465} / 4.48 / 1.42 & 0.467 / 4.51 / \textbf{1.36} & 0.467 / 4.51 / 1.79 & \textbf{0.465} / \textbf{4.47} / 1.68 & \textbf{0.465} / \textbf{4.47} / 1.83 & \textbf{0.465} / \textbf{4.47} / 1.63 & 0.468 / 4.48 / 1.96 \\
+\midrule
+Triangle Wave & $20D_x$ & 1 & 0 & 0.301 / 1.26 / 1.93 & \textbf{0.243} / \textbf{1.16} / \textbf{1.62} & 0.323 / 2.81 / 1.82 & 0.314 / 2.75 / 1.87 & \textbf{0.243} / \textbf{1.16} / 1.78 & 0.256 / 1.18 / 2.12 & \textbf{0.243} / \textbf{1.16} / 1.78 \\
+ &  &  & 0.002 & \textbf{0.292} / \textbf{1.25} / 1.96 & 0.298 / 1.37 / \textbf{1.38} & 0.327 / 1.52 / 1.59 & 0.32 / 1.37 / 2.12 & 0.298 / 1.36 / 1.56 & 0.298 / 1.37 / 1.63 & 0.298 / 1.37 / 2.07 \\
+ &  &  & 0.08 & 0.355 / 1.30 / \textbf{1.49} & 0.355 / 1.30 / 1.52 & 0.358 / 1.41 / 1.77 & 0.355 / 1.30 / 1.89 & 0.327 / \textbf{1.19} / 1.68 & 0.355 / 1.30 / 1.87 & \textbf{0.31} / 1.23 / 1.87 \\
+\bottomrule
+\end{tabular}%
+}
+\endgroup
+\par\smallskip
+\begin{minipage}{\textwidth}
+\footnotesize\raggedright
+\textbf{Notes:} G0: ExactGP softplus defaults; S: SoftClamp alone;
+I: Sobol inits alone; L: Log-scale parameterization alone; LS: L + S;
+LI: L + I; P: full GP+.
+\end{minipage}
+\end{table*}

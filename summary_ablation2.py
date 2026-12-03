@@ -51,6 +51,10 @@ ORDER_MD = [
 ]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+from experiments_brittleness.ablation_docs import (  # noqa: E402
+    resolve_docs_arg,
+    summary_ablation_filename,
+)
 from experiments_brittleness.problem_display import problem_tex_name  # noqa: E402
 BAND = 0.001
 
@@ -447,12 +451,6 @@ def keep_multid_only(groups):
     return {k: v for k, v in groups.items() if (k[0], k[1]) in allowed}
 
 
-def _out_name(stem: str, aggregate: str) -> str:
-    if aggregate == "median":
-        return f"{stem}.tex"
-    return f"{stem}_mean.tex"
-
-
 def _slash_caption(kind: str, aggregate: str) -> str:
     center = "median" if aggregate == "median" else "mean"
     return (
@@ -477,13 +475,12 @@ def main():
         "--docs",
         type=Path,
         default=None,
-        help="Output folder (default: docs for median, docs2 for mean).",
+        help="Output folder (default: docs / docs2; use docs3 for Overleaf names).",
     )
     p.add_argument("--oned", type=Path, default=ONED)
     p.add_argument("--mult", type=Path, default=MULT)
     args = p.parse_args()
-    if args.docs is None:
-        args.docs = DOCS if args.aggregate == "median" else DOCS2
+    args.docs = resolve_docs_arg(args.docs, args.aggregate, docs=DOCS, docs2=DOCS2)
     _, _, columns = build_notes(args.aggregate)
 
     args.docs.mkdir(parents=True, exist_ok=True)
@@ -491,6 +488,11 @@ def main():
     mult = attach_noise_fraction(
         keep_multid_only(without_zero_noise(load(args.mult, ARMS_MD)))
     )
+
+    def out_path(dim: str, column: str) -> Path | None:
+        name = summary_ablation_filename(args.docs, dim, column, args.aggregate)
+        return None if name is None else args.docs / name
+
     jobs = [
         (
             oned,
@@ -498,7 +500,7 @@ def main():
             ORDER_1D,
             _slash_caption("1D", args.aggregate),
             "tab:init-nugget-onedim",
-            args.docs / _out_name("init_nugget_summary_onedim2", args.aggregate),
+            out_path("1d", "nugget"),
             "nugget",
         ),
         (
@@ -507,7 +509,7 @@ def main():
             ORDER_MD,
             _slash_caption("Multi-D", args.aggregate),
             "tab:init-nugget-multid",
-            args.docs / _out_name("init_nugget_summary_multid2", args.aggregate),
+            out_path("md", "nugget"),
             "nugget",
         ),
         (
@@ -516,7 +518,7 @@ def main():
             ORDER_1D,
             _slash_caption_noise("1D", args.aggregate),
             "tab:init-noise-onedim",
-            args.docs / _out_name("init_nugget_summary_onedim2_noise", args.aggregate),
+            out_path("1d", "noise"),
             "noise",
         ),
         (
@@ -525,11 +527,13 @@ def main():
             ORDER_MD,
             _slash_caption_noise("Multi-D", args.aggregate),
             "tab:init-noise-multid",
-            args.docs / _out_name("init_nugget_summary_multid2_noise", args.aggregate),
+            out_path("md", "noise"),
             "noise",
         ),
     ]
     for groups, arms, order, caption, label, path, column in jobs:
+        if path is None:
+            continue
         text, n_rows, odd = table_tex(
             groups, arms, order, caption, label, column, columns=columns, aggregate=args.aggregate
         )

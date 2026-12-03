@@ -12,6 +12,10 @@ DOCS2 = REPO / "experiments_brittleness" / "docs2"
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 from experiments_brittleness.problem_display import problem_tex_name  # noqa: E402
+from experiments_brittleness.ablation_docs import (  # noqa: E402
+    median_ablation_filename,
+    resolve_docs_arg,
+)
 ONED = ROOT / "onedim_fullbench_20261123_165005"
 MULT = ROOT / "multid_fullbench_20261123_165005"
 
@@ -337,18 +341,16 @@ def main():
         "--docs",
         type=Path,
         default=None,
-        help="Output folder (default: docs for median, docs2 for mean).",
+        help="Output folder (default: docs / docs2; use docs3 for Overleaf names).",
     )
     p.add_argument("--oned", type=Path, default=ONED)
     p.add_argument("--mult", type=Path, default=MULT)
     args = p.parse_args()
-    if args.docs is None:
-        args.docs = DOCS if args.aggregate == "median" else DOCS2
+    args.docs = resolve_docs_arg(args.docs, args.aggregate, docs=DOCS, docs2=DOCS2)
     agg = aggregate_fn(args.aggregate)
     word = _agg_word(args.aggregate)
 
     args.docs.mkdir(parents=True, exist_ok=True)
-    suffix = "medians" if args.aggregate == "median" else "means"
 
     oned_tex, n1 = table_tex(
         load(args.oned),
@@ -378,8 +380,8 @@ def main():
         agg=agg,
     )
 
-    out_1d = args.docs / f"ablation_onedim_{suffix}.tex"
-    out_md = args.docs / f"ablation_multid_{suffix}.tex"
+    out_1d = args.docs / median_ablation_filename(args.docs, "1d", args.aggregate)
+    out_md = args.docs / median_ablation_filename(args.docs, "md", args.aggregate)
     out_1d.write_text(oned_tex, encoding="utf-8")
     out_md.write_text(mult_tex, encoding="utf-8")
     print(f"aggregate={args.aggregate} ({word})")
