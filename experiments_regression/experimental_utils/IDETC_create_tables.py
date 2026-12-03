@@ -436,30 +436,6 @@ def collect_stats(
     return table
 
 
-def _cap_std_vs_center(std: float, center: Optional[float] = None) -> float:
-    """Cap displayed std when a spike dwarfs the center (timing tables)."""
-    ast = abs(float(std))
-    if center is not None and abs(center) > 0 and ast > 10.0 * abs(center):
-        ast = min(ast, 3.0 * abs(center))
-    return ast
-
-
-def _fmt_std_token(std: float, *, center: Optional[float] = None) -> str:
-    """Coarse std for appendix ``center ± std`` cells (median leg unchanged elsewhere)."""
-    ast = _cap_std_vs_center(std, center)
-    if not np.isfinite(ast):
-        return "--"
-    if ast < 1e-12:
-        return "0"
-    if ast >= 100:
-        return f"{ast:.0f}"
-    if ast >= 10:
-        return f"{ast:.0f}"
-    if ast >= 1:
-        return f"{ast:.1f}"
-    return f"{ast:.2f}"
-
-
 def _fmt_center_token(center: Optional[float]) -> Optional[str]:
     """Center value as printed in the table (same rounding as ``_fmt_metric_value``)."""
     if center is None or not np.isfinite(center):
@@ -488,7 +464,11 @@ def _fmt_metric_value(center: Optional[float], std: Optional[float]) -> str:
     ):
         return "--"
     med_s = _fmt_center_token(center)
-    std_s = _fmt_std_token(float(std), center=center)
+    astd = abs(std)
+    if astd >= 10:
+        std_s = f"{std:.1f}"
+    else:
+        std_s = f"{std:.2f}"
     return f"{med_s} $\\pm$ {std_s}"
 
 
@@ -502,7 +482,7 @@ def _fmt_time_value(median: Optional[float], std: Optional[float]) -> str:
     ):
         return "--"
     med_s = f"{median:.2f}"
-    std_s = _fmt_std_token(float(std), center=median)
+    std_s = f"{std:.3f}" if 0 < abs(std) < 0.01 else f"{std:.2f}"
     return f"{med_s} $\\pm$ {std_s}"
 
 
@@ -515,11 +495,33 @@ def _fmt_pred_time_value(median: Optional[float], std: Optional[float]) -> str:
         or not np.isfinite(std)
     ):
         return "--"
-    return f"{median:.3f} $\\pm$ {_fmt_std_token(float(std), center=median)}"
+    return f"{median:.3f} $\\pm$ {std:.3f}"
 
 
-def _fmt_timing_pm_value(median: Optional[float], std: Optional[float]) -> str:
-    """Timing table cells: median and std both shown with two decimal places."""
+def _fmt_timing_center_token(center: float) -> str:
+    """Coarse timing center (legacy timing_table_LOO / make_IDETC_tables style)."""
+    ac = abs(center)
+    if ac >= 10 or ac >= 1:
+        return f"{center:.2f}"
+    if ac >= 0.1:
+        return f"{center:.2f}"
+    return f"{center:.3f}"
+
+
+def _fmt_timing_std_token(center: float, std: float) -> str:
+    """Coarse timing std; cap absurd ± next to small medians after trimming."""
+    ast = abs(std)
+    ac = abs(center)
+    if ac > 0 and ast > 10.0 * ac:
+        ast = min(ast, 3.0 * ac)
+    if ast >= 10 or ast >= 1:
+        return f"{ast:.2f}"
+    if 0 < ast < 0.01:
+        return f"{ast:.3f}"
+    return f"{ast:.2f}"
+
+
+def _fmt_timing_train_value(median: Optional[float], std: Optional[float]) -> str:
     if (
         median is None
         or std is None
@@ -527,17 +529,22 @@ def _fmt_timing_pm_value(median: Optional[float], std: Optional[float]) -> str:
         or not np.isfinite(std)
     ):
         return "--"
-    center = float(median)
-    std_disp = _cap_std_vs_center(float(std), center)
-    return f"{center:.2f} $\\pm$ {std_disp:.2f}"
-
-
-def _fmt_timing_train_value(median: Optional[float], std: Optional[float]) -> str:
-    return _fmt_timing_pm_value(median, std)
+    return f"{_fmt_timing_center_token(median)} $\\pm$ {_fmt_timing_std_token(median, std)}"
 
 
 def _fmt_timing_pred_value(median: Optional[float], std: Optional[float]) -> str:
-    return _fmt_timing_pm_value(median, std)
+    """Pred/Inf seconds — 3 decimal places (legacy timing_table_LOO)."""
+    if (
+        median is None
+        or std is None
+        or not np.isfinite(median)
+        or not np.isfinite(std)
+    ):
+        return "--"
+    std_disp = float(std)
+    if abs(median) > 0 and abs(std_disp) > 10.0 * abs(median):
+        std_disp = min(abs(std_disp), 3.0 * abs(median))
+    return f"{median:.3f} $\\pm$ {std_disp:.3f}"
 
 
 def _bold_if(txt: str, bold: bool) -> str:
@@ -580,33 +587,27 @@ def make_regression_results_table(
     names_caption = ", ".join(model_names[:-1]) + f", and {model_names[-1]}" if len(model_names) > 1 else model_names[0]
     model_headers = " & ".join(f"\\textbf{{{n}}}" for n in model_names)
     col_block = "|".join(["c"] * n_models)
-    wide = n_models >= 7
     # Squeeze meta columns when MAP (or other extras) add two metric blocks.
-    if wide:
-        left_w = ("1.00cm", "0.30cm", "0.24cm", "0.34cm")
-        tabcolsep = "1.2pt"
-        body_font = "\\footnotesize"
-        arraystretch = "0.85"
+    if n_models >= 7:
+        left_w = ("1.10cm", "0.32cm", "0.26cm", "0.38cm")
+        tabcolsep = "1.8pt"
     else:
         left_w = (problem_col_width, "0.5cm", "0.4cm", "0.4cm")
         tabcolsep = "2.5pt"
-        body_font = "\\tiny"
-        arraystretch = "0.9"
     lines: List[str] = []
     lines.append("% Auto-generated by experimental_utils/IDETC_create_tables.py")
     lines.append("\\begin{table}[!h]")
     lines.append("    \\centering")
+    lines.append("    {")
+    lines.append(f"    \\setlength{{\\tabcolsep}}{{{tabcolsep}}}")
+    lines.append("    \\renewcommand{\\arraystretch}{0.9}")
+    lines.append("    \\tiny")
     lines.append(
         f"    \\caption{{RRMSE and NIS statistics across benchmark problems for {names_caption}. "
         f"Entries are {center_tex} $\\pm$ std over runs. "
         f"Best models for a given problem (lowest {center_tex} per metric) are in bold."
         f"{caption_extra}}}"
     )
-    if wide:
-        lines.append("    \\begin{adjustbox}{max width=\\textwidth,center}")
-    lines.append(f"    {body_font}")
-    lines.append(f"    \\setlength{{\\tabcolsep}}{{{tabcolsep}}}")
-    lines.append(f"    \\renewcommand{{\\arraystretch}}{{{arraystretch}}}")
     lines.append(
         "    \\begin{tabular*}{\\textwidth}{@{\\extracolsep{\\fill}}"
         f">{{\\centering\\arraybackslash}}p{{{left_w[0]}}}"
@@ -664,8 +665,7 @@ def make_regression_results_table(
 
     lines.append("    \\bottomrule")
     lines.append("    \\end{tabular*}")
-    if wide:
-        lines.append("    \\end{adjustbox}")
+    lines.append("    }")
     lines.append("\\end{table}")
     return "\n".join(lines) + "\n"
 
@@ -848,47 +848,31 @@ def make_timing_table(stats: Dict[StatsKey, StatsVal]) -> str:
     for i, name in enumerate(model_names):
         end = "" if i == n_models - 1 else "|"
         group_headers.append(f"\\multicolumn{{2}}{{c{end}}}{{\\textbf{{{name}}}}}")
-    wide = n_models >= 7
     sub_headers = []
     for m in MODEL_ORDER:
         if str(m).startswith("tabpfn"):
-            sub_headers.extend(
-                ["\\textbf{F}", "\\textbf{I}"] if wide else ["\\textbf{Fit (s)}", "\\textbf{Inf (s)}"]
-            )
+            sub_headers.extend(["\\textbf{Fit (s)}", "\\textbf{Inf (s)}"])
         else:
-            sub_headers.extend(
-                ["\\textbf{T}", "\\textbf{P}"] if wide else ["\\textbf{Train (s)}", "\\textbf{Pred (s)}"]
-            )
-    if wide:
+            sub_headers.extend(["\\textbf{Train (s)}", "\\textbf{Pred (s)}"])
+    if n_models >= 7:
         left_w = ("1.10cm", "0.32cm", "0.26cm", "0.38cm")
-        tabcolsep = "1.2pt"
-        table_width = "\\textwidth"
-        body_font = "\\footnotesize"
+        tabcolsep = "2.0pt"
     else:
         left_w = ("1.6cm", "0.5cm", "0.4cm", "0.4cm")
         tabcolsep = "2.5pt"
-        table_width = "\\linewidth"
-        body_font = "\\tiny"
     lines: List[str] = []
     lines.append("% Auto-generated by experimental_utils/IDETC_create_tables.py")
     lines.append("\\begin{table*}[!t]")
     lines.append("    \\centering")
-    cap_suffix = (
-        " T/P: training and prediction time (s); PFN columns F/I: fit and inference (s)."
-        if wide
-        else ""
-    )
+    lines.append(f"    \\setlength{{\\tabcolsep}}{{{tabcolsep}}}")
+    lines.append("    \\renewcommand{\\arraystretch}{0.9}")
+    lines.append("    \\tiny")
     lines.append(
         f"    \\caption{{Training and inference time (median $\\pm$ std) for {names_caption} "
-        f"across benchmark problems.{cap_suffix}}}"
+        "across benchmark problems.}"
     )
-    if wide:
-        lines.append("    \\begin{adjustbox}{max width=\\textwidth,center}")
-    lines.append(f"    {body_font}")
-    lines.append(f"    \\setlength{{\\tabcolsep}}{{{tabcolsep}}}")
-    lines.append("    \\renewcommand{\\arraystretch}{0.85}")
     lines.append(
-        f"    \\begin{{tabular*}}{{{table_width}}}{{@{{\\extracolsep{{\\fill}}}}"
+        "    \\begin{tabular*}{\\linewidth}{@{\\extracolsep{\\fill}}"
         f">{{\\centering\\arraybackslash}}p{{{left_w[0]}}}"
         f">{{\\centering\\arraybackslash}}p{{{left_w[1]}}}"
         f">{{\\centering\\arraybackslash}}p{{{left_w[2]}}}"
@@ -924,8 +908,11 @@ def make_timing_table(stats: Dict[StatsKey, StatsVal]) -> str:
                 entry = stats.get((problem_key, xdim, n_mult, noise, m), {})
                 train = entry.get("Train", (None, None))
                 pred = entry.get("Pred", (None, None))
-                cells.append(_fmt_timing_pm_value(train[0], train[1]))
-                cells.append(_fmt_timing_pm_value(pred[0], pred[1]))
+                cells.append(_fmt_timing_train_value(train[0], train[1]))
+                if m.startswith("tabpfn"):
+                    cells.append(_fmt_timing_train_value(pred[0], pred[1]))
+                else:
+                    cells.append(_fmt_timing_pred_value(pred[0], pred[1]))
             lines.append("    " + left + " & " + " & ".join(cells) + " \\\\[2pt]")
             first_noise = False
 
@@ -936,8 +923,6 @@ def make_timing_table(stats: Dict[StatsKey, StatsVal]) -> str:
 
     lines.append("    \\bottomrule")
     lines.append("    \\end{tabular*}")
-    if wide:
-        lines.append("    \\end{adjustbox}")
     lines.append("    \\label{tab timing loo}")
     lines.append("\\end{table*}")
     return "\n".join(lines) + "\n"
