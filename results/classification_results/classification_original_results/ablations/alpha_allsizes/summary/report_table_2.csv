@@ -1,0 +1,16 @@
+dataset,kernel,N,best_ece_alpha,best_acc_alpha,train_mnll_pick,0.01_within_1std_of_best_ece
+electrical_grid,gaussian,50,0.1,0.1,0.001,NO
+electrical_grid,gaussian,100,0.1,0.03,0.001,NO
+electrical_grid,gaussian,200,0.01,0.03,0.001,yes
+electrical_grid,gaussian,300,0.003,0.03,0.001,NO
+steel_plates,gaussian,50,0.03,0.001,0.001,NO
+steel_plates,gaussian,100,0.03,0.01,0.001,NO
+steel_plates,gaussian,200,0.03,0.01,0.001,NO
+stellar,gaussian,5,0.1,0.1,0.001,NO
+stellar,gaussian,10,0.03,0.001,0.001,yes
+stellar,gaussian,20,0.03,0.03,0.001,yes
+stellar,gaussian,30,0.03,0.01,0.001,yes
+truss_6d,gaussian,50,0.1,0.1,0.001,NO
+truss_6d,gaussian,100,0.1,0.003,0.001,NO
+truss_6d,gaussian,200,0.01,0.01,0.001,yes
+truss_6d,gaussian,300,0.01,0.03,0.001,yes

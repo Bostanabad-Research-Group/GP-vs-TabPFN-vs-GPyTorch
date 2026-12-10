@@ -45,12 +45,47 @@ EXCLUDE_SUBSTRINGS = None
 # Shaded mean +/- std bands around each line
 SHOW_VARIANCE_BAND = False
 
+# Error bars of +/- one std over seeds at each N
+SHOW_ERRORBARS = False
+ERRORBAR_CAPSIZE = 2.0
+ERRORBAR_ALPHA = 0.7
+# Spread curves horizontally at each N so error bars do not stack: each line is
+# shifted by up to +/- X_DODGE (fraction of N) around its true position
+X_DODGE = 0.0
+
+# Put x ticks exactly at the training sizes in the data (e.g. 50, 100, 200, 300)
+# instead of matplotlib's automatic ticks, which can skip the smallest N
+XTICKS_AT_TRAIN_SIZES = True
+
+# Fixed line style per GP kernel (overrides the automatic style channels), so
+# overlapping kernels stay distinguishable. None keeps the automatic styles.
+KERNEL_LINESTYLES = None
+
+# Optional presentation overrides, applied after the automatic labels and styles:
+#   LABEL_RENAME     {automatic label: display label}
+#   STYLE_OVERRIDES  {display label: (color, marker, linestyle)}
+#   LEGEND_ORDER     [display labels in legend order]
+LABEL_RENAME = None
+STYLE_OVERRIDES = None
+LEGEND_ORDER = None
+
 # Multi-panel figure for the paper: metrics as rows, datasets as columns
 PAPER_EXPORT = True
 PAPER_DIR = os.path.join(_RESULTS, "summary")
 PAPER_DATASETS = ["electrical_grid", "truss_6d", "stellar", "steel_plates"]
 PAPER_PANEL_W, PAPER_PANEL_H = 3.4, 2.0
 PAPER_TICK_FS, PAPER_LABEL_FS, PAPER_LEGEND_FS = 13, 13, 12
+# Grid and legend are saved as <FIGURE_NAME>_grid.pdf / <FIGURE_NAME>_legend.pdf;
+# panels as <PANEL_PREFIX><metric>_<dataset>.pdf
+FIGURE_NAME = "classification"
+PANEL_PREFIX = ""
+# Optional overrides for the output names:
+#   PANEL_NAME_FORMAT  e.g. "{dataset}_performance_{metric}_notitle" ({metric} uses
+#                      PANEL_METRIC_NAMES when given, else the metric suffix)
+#   LEGEND_FILENAME    e.g. "legend_classification.pdf"
+PANEL_NAME_FORMAT = None
+PANEL_METRIC_NAMES = None
+LEGEND_FILENAME = None
 
 # (mean column, std column, full name, short axis label, filename suffix, log y)
 METRICS = [
@@ -67,12 +102,23 @@ METRICS = [
 # Row order in the paper grid.
 PAPER_METRICS = ["train_loss", "accuracy", "ece"]
 
+# Also save every grid panel as its own PDF (<metric>_<dataset>.pdf in PANEL_DIR).
+# All panels share one canvas size and margins so they line up when placed side by
+# side; y labels on the first column and x labels on the bottom row, as in the grid.
+PANEL_EXPORT = False
+PANEL_DIR = None
+PANEL_MARGINS = {"left": 0.22, "right": 0.97, "bottom": 0.28, "top": 0.95}
+
 CONFIG_COLUMNS = [
-    "kernel", "alpha_epsilon", "num_inits", "num_mc_samples",
+    "optimizer", "kernel", "alpha_epsilon", "num_inits", "num_mc_samples",
     "adam_lr", "adam_epochs", "val_fraction", "val_patience", "val_check_every",
 ]
 
+# Config columns left out of the line labels even when they vary
+HIDDEN_AXES = []
+
 AXIS_ABBREV = {
+    "optimizer":       "",
     "kernel":          "",
     "alpha_epsilon":   "a=",
     "num_inits":       "inits=",
@@ -84,9 +130,15 @@ AXIS_ABBREV = {
     "val_check_every": "chk=",
 }
 
+OPTIMIZER_DISPLAY = {
+    "adam":  "Adam",
+    "lbfgs": "L-BFGS",
+}
+
 KERNEL_DISPLAY = {
     "gaussian":   "RBF",
     "matern_0.5": "Matérn 0.5",
+    "matern_0.5_gpplus": "Matérn 0.5 (GP+)",
     "powerexp":   "PowerExp",
 }
 
@@ -159,6 +211,8 @@ def active_axes(df):
         return []
     axes = []
     for col in CONFIG_COLUMNS:
+        if col in HIDDEN_AXES:
+            continue
         values = gp[col].dropna().unique()
         if len(values) > 1:
             axes.append(col)
@@ -168,6 +222,8 @@ def active_axes(df):
 def _format_value(col, value):
     if col == "kernel":
         return KERNEL_DISPLAY.get(value, str(value))
+    if col == "optimizer":
+        return OPTIMIZER_DISPLAY.get(value, str(value))
     if isinstance(value, float) and value == int(value):
         value = int(value)
     return f"{AXIS_ABBREV.get(col, col + '=')}{value}"
@@ -211,7 +267,11 @@ def assign_styles(df, axes):
             marker = MARKERS[channels[1].get(row[axes[1]], 0) % len(MARKERS)]
         if len(channels) >= 3:
             linestyle = LINESTYLES[channels[2].get(row[axes[2]], 0) % len(LINESTYLES)]
+        if KERNEL_LINESTYLES and row.get("kernel") in KERNEL_LINESTYLES:
+            linestyle = KERNEL_LINESTYLES[row["kernel"]]
         styles[label] = (color, marker, linestyle)
+    if STYLE_OVERRIDES:
+        styles.update(STYLE_OVERRIDES)
     return styles
 
 
@@ -227,6 +287,9 @@ def apply_filters(df):
 
 def _legend_order(df):
     labels = list(dict.fromkeys(df["label"]))
+    if LEGEND_ORDER:
+        return ([lbl for lbl in LEGEND_ORDER if lbl in labels]
+                + sorted(lbl for lbl in labels if lbl not in LEGEND_ORDER))
     gp = sorted(lbl for lbl in labels if lbl not in BASELINE_STYLES)
     base = [lbl for lbl in labels if lbl in BASELINE_STYLES]
     return gp + base
@@ -234,12 +297,19 @@ def _legend_order(df):
 
 def draw_metric(ax, df, styles, mean_col, std_col, log_y):
     handles = []
-    for label in _legend_order(df):
+    labels = [lbl for lbl in _legend_order(df)
+              if mean_col in df and not df.loc[df["label"] == lbl, mean_col].isna().all()]
+    for i, label in enumerate(labels):
         grp = df[df["label"] == label].sort_values("train_size")
-        if mean_col not in grp or grp[mean_col].isna().all():
-            continue
         color, marker, linestyle = styles.get(label, (COLORS[0], "o", "-"))
-        line, = ax.plot(grp["train_size"], grp[mean_col],
+        x = grp["train_size"].astype(float)
+        if X_DODGE and len(labels) > 1:
+            x = x * (1 + X_DODGE * (2 * i / (len(labels) - 1) - 1))
+        if SHOW_ERRORBARS and std_col in grp and grp[std_col].notna().any():
+            ax.errorbar(x, grp[mean_col], yerr=grp[std_col], fmt="none",
+                        ecolor=color, elinewidth=0.9, capsize=ERRORBAR_CAPSIZE,
+                        alpha=ERRORBAR_ALPHA, zorder=1)
+        line, = ax.plot(x, grp[mean_col],
                         color=color, marker=marker, linestyle=linestyle,
                         markersize=5, linewidth=1.6, label=label)
         handles.append(line)
@@ -250,6 +320,10 @@ def draw_metric(ax, df, styles, mean_col, std_col, log_y):
                             linewidth=0)
     if log_y:
         ax.set_yscale("log")
+    if XTICKS_AT_TRAIN_SIZES and "train_size" in df:
+        sizes = sorted(df["train_size"].dropna().unique())
+        ax.set_xticks(sizes)
+        ax.set_xticklabels([f"{s:g}" for s in sizes])
     ax.grid(alpha=0.3, linewidth=0.6)
     return handles
 
@@ -306,22 +380,53 @@ def plot_paper_grid(frames, styles):
                 ax.set_xlabel("$N$", fontsize=PAPER_LABEL_FS)
 
     fig.tight_layout()
-    grid_path = os.path.join(PAPER_DIR, "classification_grid.pdf")
+    grid_path = os.path.join(PAPER_DIR, f"{FIGURE_NAME}_grid.pdf")
     fig.savefig(grid_path, bbox_inches="tight")
-    fig.savefig(os.path.join(PAPER_DIR, "classification_final.png"), dpi=150, bbox_inches="tight")
+    fig.savefig(os.path.join(PAPER_DIR, f"{FIGURE_NAME}_final.png"), dpi=150, bbox_inches="tight")
     plt.close(fig)
 
-    ordered = [all_handles[k] for k in sorted(all_handles,
-                                              key=lambda k: (k in BASELINE_STYLES, k))]
+    if LEGEND_ORDER:
+        keys = ([k for k in LEGEND_ORDER if k in all_handles]
+                + sorted(k for k in all_handles if k not in LEGEND_ORDER))
+    else:
+        keys = sorted(all_handles, key=lambda k: (k in BASELINE_STYLES, k))
+    ordered = [all_handles[k] for k in keys]
     leg_fig = plt.figure(figsize=(PAPER_PANEL_W * n_cols, 0.6))
     leg_fig.legend(handles=ordered, loc="center", ncol=min(len(ordered), 5),
                    frameon=False, fontsize=PAPER_LEGEND_FS)
-    legend_path = os.path.join(PAPER_DIR, "classification_legend.pdf")
+    legend_path = os.path.join(PAPER_DIR, LEGEND_FILENAME or f"{FIGURE_NAME}_legend.pdf")
     leg_fig.savefig(legend_path, bbox_inches="tight")
     plt.close(leg_fig)
 
     print(f"\nPaper grid saved to {grid_path}")
     print(f"Paper legend saved to {legend_path}")
+
+    if PANEL_EXPORT:
+        plot_panels(frames, styles, datasets, metrics)
+
+
+def plot_panels(frames, styles, datasets, metrics):
+    out_dir = PANEL_DIR or os.path.join(PAPER_DIR, "panels")
+    os.makedirs(out_dir, exist_ok=True)
+    n_rows = len(metrics)
+    for r, (mean_col, std_col, _full, short, suffix, log_y) in enumerate(metrics):
+        for c, dataset in enumerate(datasets):
+            fig, ax = plt.subplots(figsize=(PAPER_PANEL_W, PAPER_PANEL_H))
+            fig.subplots_adjust(**PANEL_MARGINS)
+            draw_metric(ax, frames[dataset], styles, mean_col, std_col, log_y)
+            ax.tick_params(labelsize=PAPER_TICK_FS)
+            if c == 0:
+                ax.set_ylabel(short, fontsize=PAPER_LABEL_FS)
+            if r == n_rows - 1:
+                ax.set_xlabel("$N$", fontsize=PAPER_LABEL_FS)
+            if PANEL_NAME_FORMAT:
+                metric = (PANEL_METRIC_NAMES or {}).get(suffix, suffix)
+                fname = PANEL_NAME_FORMAT.format(dataset=dataset, metric=metric) + ".pdf"
+            else:
+                fname = f"{PANEL_PREFIX}{suffix}_{dataset}.pdf"
+            fig.savefig(os.path.join(out_dir, fname))
+            plt.close(fig)
+    print(f"{n_rows * len(datasets)} panel PDFs saved to {out_dir}")
 
 
 def main():
@@ -339,6 +444,8 @@ def main():
     pooled = pd.concat(loaded.values(), ignore_index=True)
     axes = active_axes(pooled)
     pooled["label"] = pooled.apply(lambda r: make_label(r, axes), axis=1)
+    if LABEL_RENAME:
+        pooled["label"] = pooled["label"].replace(LABEL_RENAME)
     pooled = apply_filters(pooled)
     styles = assign_styles(pooled, axes)
 
