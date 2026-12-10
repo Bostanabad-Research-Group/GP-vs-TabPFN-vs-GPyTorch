@@ -15,14 +15,19 @@ SWEEP = {
     "alpha_epsilon":  [0.01],
     "train_sizes":    [50, 100, 200, 300],
     "num_mc_samples": [256],
+    # The paper uses L-BFGS with the GP+ regression defaults (LBFGS_DEFAULTS in
+    # gpc_benchmark.py). The Adam entry is kept for run_ablations.py --study optimizer.
+    "optimizers":     [{"name": "lbfgs"}],
     "adam":           [{"lr": 0.01, "num_epochs": 2000}],
-    # None disables early stopping and runs the full epoch budget.
+    # Adam only: L-BFGS ignores early stopping. The val_fraction also sets the
+    # validation reserve, so the train/test splits match across runs.
     "early_stopping": [{"val_fraction": 0.2, "patience": 20, "check_every": 10}],
     "seeds":          list(range(10)),
     "num_inits":      [16],
     "run_tabpfn":     True,
-    # "gaussian", "matern_0.5", "powerexp"
-    "kernels":        ["gaussian", "matern_0.5", "powerexp"],
+    # "gaussian", "powerexp", "matern_0.5_gpplus" (GP+ Matern, used in the paper),
+    # "matern_0.5" (GPyTorch Matern)
+    "kernels":        ["gaussian", "powerexp", "matern_0.5_gpplus"],
 }
 
 

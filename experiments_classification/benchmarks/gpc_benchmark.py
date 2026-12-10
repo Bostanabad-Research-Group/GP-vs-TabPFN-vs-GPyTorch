@@ -3,7 +3,9 @@
 # Shared kernel (with the exception of nugget) between classes
 # Heteroscedastic noise
 
+import copy
 import itertools
+import json
 import os
 import random
 import sys
@@ -14,12 +16,15 @@ import numpy as np
 import pandas as pd
 import torch
 from gpplus.kernels.log_scale_kernel import LogScaleKernel
+from gpplus.training.callbacks import Callback
 from gpplus.models.gpc import GPC
 from gpplus.training.eval_classification import compute_ece, evaluate_gpc_model
+from gpplus.training.optimizers import LBFGSScipy
 from gpplus.training.trainer import GPTrainer
 from gpplus.utils.factory import build_scaled_kernel
 from gpytorch.kernels import MaternKernel
 
+from matern_kernel import MaternHalfKernel
 from validation_stop_condition import ValidationNLLStopCondition
 
 try:
@@ -54,15 +59,54 @@ MIN_VAL_POINTS = 10
 # fixed_power=None means the PowerExp power is learned
 KERNEL_CONFIGS = {
     "gaussian":   {"kind": "gaussian"},
-    "matern_0.5": {"kind": "matern", "nu": 0.5},
+    "matern_0.5": {"kind": "matern", "nu": 0.5},          # GPyTorch MaternKernel
+    "matern_0.5_gpplus": {"kind": "matern_gpplus"},       # GP+ parameterization
     "powerexp":   {"kind": "powerexp", "fixed_power": None},
 }
 
 KERNEL_LABELS = {
     "gaussian":   "RBF ARD",
     "matern_0.5": "Matern nu=0.5 ARD",
+    "matern_0.5_gpplus": "Matern nu=0.5 ARD (GP+)",
     "powerexp":   "PowerExp ARD",
 }
+
+# Same settings as experiments_regression/defaults.py (and GPTrainer's LBFGSScipy defaults)
+LBFGS_DEFAULTS = {
+    "max_iter": 2000,
+    "max_eval": 5000,
+    "tolerance_grad": 1e-5,
+    "tolerance_change": 1e-9,
+    "history_size": 10,
+}
+
+OPTIMIZER_NAMES = ("adam", "lbfgs")
+
+# A restart counts as "far from best" if its final loss exceeds the best restart's
+# by more than this fraction of max(|best|, 1). Raw per-restart losses are saved
+# too, so the threshold can be changed afterwards.
+FAR_FROM_BEST_RTOL = 0.01
+
+
+# Records why L-BFGS stopped for each restart (CONVERGED, ABNORMAL_TERMINATION, ...)
+class StopReasonCallback(Callback):
+    def __init__(self):
+        self.stop_reason = None
+
+    def on_epoch_start(self, context):
+        pass
+
+    def on_epoch_end(self, context):
+        pass
+
+    def on_train_start(self, context):
+        pass
+
+    def on_train_end(self, context):
+        self.stop_reason = context.get("lbfgs_stop_reason")
+
+    def get_stored_parameters(self):
+        return {"stop_reason": self.stop_reason}
 
 TABPFN_MODEL_NAMES = {
     "v25": "TabPFN v2.5",
@@ -213,6 +257,11 @@ def build_kernel(kernel_label, input_dim):
     cfg = KERNEL_CONFIGS[kernel_label]
     batch_shape = torch.Size()
 
+    if cfg["kind"] == "matern_gpplus":
+        return LogScaleKernel(
+            MaternHalfKernel(batch_shape=batch_shape, ard_num_dims=input_dim),
+            batch_shape=batch_shape,
+        )
     if cfg["kind"] == "matern":
         return LogScaleKernel(
             MaternKernel(nu=cfg["nu"], batch_shape=batch_shape, ard_num_dims=input_dim),
@@ -234,7 +283,7 @@ def build_model(train_x, train_y, kernel_label, input_dim, alpha_epsilon):
 
 def run_gp(X_train_pool, y_train_pool, X_test, y_test, input_dim,
            idx_train, idx_val, seed, kernel, alpha_epsilon, num_inits,
-           adam, early_stopping, mc_sample_values):
+           optimizer, early_stopping, mc_sample_values, restart_metrics=False):
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -252,15 +301,24 @@ def run_gp(X_train_pool, y_train_pool, X_test, y_test, input_dim,
 
     trainer_kwargs = {
         "model": model,
-        "optimizer_class": torch.optim.Adam,
-        "optimizer_kwargs": {"lr": adam["lr"]},
-        "num_epochs": adam["num_epochs"],
         "num_inits": num_inits,
         "seed": seed,
         "stop_conditions": [],
     }
+    if optimizer["name"] == "adam":
+        trainer_kwargs.update(optimizer_class=torch.optim.Adam,
+                              optimizer_kwargs={"lr": optimizer["lr"]},
+                              num_epochs=optimizer["num_epochs"])
+    else:
+        # GPTrainer runs one outer step for L-BFGS; the inner iterations are
+        # limited by max_iter / max_eval and the tolerances.
+        trainer_kwargs.update(optimizer_class=LBFGSScipy,
+                              optimizer_kwargs=_lbfgs_kwargs(optimizer),
+                              num_epochs=1,
+                              callbacks=[StopReasonCallback()])
 
-    if idx_val is not None and early_stopping is not None:
+    # Early stopping is checked once per outer epoch, so it only applies to Adam.
+    if optimizer["name"] == "adam" and idx_val is not None and early_stopping is not None:
         _, X_val = scale_inputs(X_tr_raw, X_train_pool[idx_val])
         trainer_kwargs["stop_conditions"] = [ValidationNLLStopCondition(
             val_x=torch.tensor(X_val, dtype=DTYPE),
@@ -274,10 +332,8 @@ def run_gp(X_train_pool, y_train_pool, X_test, y_test, input_dim,
     results = trainer.train()
     train_time = time.perf_counter() - t0
 
-    valid = [r for r in results if r.get("loss") is not None and not r.get("error")]
-    if not valid:
-        raise RuntimeError("every initialization failed")
-    loss = min(r["loss"] for r in valid)
+    restarts = _restart_summary(results)
+    loss = restarts["best_loss"]
 
     stopped_epoch = None
     for sc in trainer_kwargs["stop_conditions"]:
@@ -287,13 +343,101 @@ def run_gp(X_train_pool, y_train_pool, X_test, y_test, input_dim,
     scores = {}
     for n_mc in mc_sample_values:
         out = evaluate_gpc_model(model, test_x, test_y, num_mc_samples=n_mc)
+        out_tr = evaluate_gpc_model(model, train_x, train_y, num_mc_samples=n_mc)
         scores[n_mc] = {
             "accuracy": float(out.get("accuracy", float("nan"))),
             "ece": float(out.get("ece", float("nan"))),
+            "test_mnll": _mnll(out.get("probs"), test_y),
+            "train_accuracy": float(out_tr.get("accuracy", float("nan"))),
+            "train_mnll": _mnll(out_tr.get("probs"), train_y),
         }
 
+    # Test metrics of every restart, not just the selected one. Done after the
+    # main scores so those are computed exactly as in runs without this option.
+    if restart_metrics:
+        restarts.update(_restart_test_metrics(model, results, test_x, test_y,
+                                              mc_sample_values[0], seed))
+
     return {"loss": float(loss), "train_time": train_time,
-            "stopped_epoch": stopped_epoch, "scores": scores}
+            "stopped_epoch": stopped_epoch, "scores": scores,
+            "pe_power": _pe_power(model), **restarts}
+
+
+# Load each restart's final hyperparameters in turn and score it on the test set.
+# Lists line up with restart_losses (None for failed restarts). The selected
+# (lowest-loss) state is restored afterwards.
+def _restart_test_metrics(model, results, test_x, test_y, n_mc, seed):
+    best_state = copy.deepcopy(model.state_dict())
+    acc, ece, mnll = [], [], []
+    for r in results:
+        value = r.get("loss")
+        state = r.get("state_dict")
+        if r.get("error") or state is None or value is None or not np.isfinite(value):
+            acc.append(None)
+            ece.append(None)
+            mnll.append(None)
+            continue
+        model.train()
+        model.load_state_dict(state)
+        torch.manual_seed(seed)
+        out = evaluate_gpc_model(model, test_x, test_y, num_mc_samples=n_mc)
+        acc.append(float(out.get("accuracy", float("nan"))))
+        ece.append(float(out.get("ece", float("nan"))))
+        mnll.append(_mnll(out.get("probs"), test_y))
+    model.train()
+    model.load_state_dict(best_state)
+    model.eval()
+    return {"restart_accuracy": json.dumps(acc), "restart_ece": json.dumps(ece),
+            "restart_test_mnll": json.dumps(mnll)}
+
+
+# Mean negative log predictive probability of the true class
+def _mnll(probs, y):
+    if probs is None:
+        return float("nan")
+    probs = torch.as_tensor(probs, dtype=torch.float64)
+    y = torch.as_tensor(y, dtype=torch.long)
+    p = probs[torch.arange(len(y)), y].clamp_min(1e-12)
+    return float(-torch.log(p).mean())
+
+
+# Learned PowerExp power (nan for other kernels)
+def _pe_power(model):
+    power = float("nan")
+    for module in model.covar_module.modules():
+        if hasattr(module, "raw_power"):
+            power = float(module.power.detach().mean())
+    return power
+
+
+# Per-restart bookkeeping: failures, spread, and L-BFGS stop reasons
+def _restart_summary(results):
+    losses, n_failed, reasons = [], 0, []
+    for r in results:
+        value = r.get("loss")
+        if r.get("error") or value is None or not np.isfinite(value):
+            n_failed += 1
+            losses.append(None)
+            continue
+        losses.append(float(value))
+        reason = ((r.get("callback_data") or {})
+                  .get("StopReasonCallback", {}).get("stop_reason"))
+        if reason:
+            reasons.append(str(reason))
+    valid = [v for v in losses if v is not None]
+    if not valid:
+        raise RuntimeError("every initialization failed")
+    best = min(valid)
+    tol = FAR_FROM_BEST_RTOL * max(abs(best), 1.0)
+    return {
+        "best_loss": best,
+        "restart_losses": json.dumps(losses),
+        "n_inits_failed": n_failed,
+        "n_inits_far_from_best": sum(v - best > tol for v in valid),
+        "restart_loss_spread": max(valid) - best,
+        "n_lbfgs_abnormal": sum("ABNORMAL" in r.upper() for r in reasons),
+        "lbfgs_stop_reasons": json.dumps(sorted(set(reasons))),
+    }
 
 
 def run_tabpfn(X_train_pool, y_train_pool, X_test, y_test, idx_train,
@@ -315,30 +459,41 @@ def run_tabpfn(X_train_pool, y_train_pool, X_test, y_test, idx_train,
     probs = clf.predict_proba(X_te)
     train_time = time.perf_counter() - t0
 
+    test_mnll = _mnll(probs, y_test)
     accuracy = float((probs.argmax(axis=1) == y_test).mean())
     ece = compute_ece(torch.tensor(probs, dtype=torch.float32),
                       torch.tensor(y_test, dtype=torch.long), n_bins=10)
-    return {"accuracy": accuracy, "ece": float(ece), "train_time": train_time}
+    return {"accuracy": accuracy, "ece": float(ece), "test_mnll": test_mnll,
+            "train_time": train_time}
 
+
+RESTART_COLUMNS = ["restart_losses", "n_inits_failed", "n_inits_far_from_best",
+                   "restart_loss_spread", "n_lbfgs_abnormal", "lbfgs_stop_reasons"]
+# Written only when the sweep sets "restart_metrics": True
+RESTART_TEST_COLUMNS = ["restart_accuracy", "restart_ece", "restart_test_mnll"]
 
 CONFIG_COLUMNS = [
-    "kernel", "alpha_epsilon", "num_inits", "num_mc_samples",
+    "optimizer", "kernel", "alpha_epsilon", "num_inits", "num_mc_samples",
     "adam_lr", "adam_epochs", "val_fraction", "val_patience", "val_check_every",
 ]
 
 
 def _validate_sweep(sweep):
     required = {"kernels", "alpha_epsilon", "train_sizes", "seeds", "num_inits",
-                "num_mc_samples", "adam", "early_stopping", "run_tabpfn"}
+                "num_mc_samples", "early_stopping", "run_tabpfn"}
     missing = required - set(sweep)
     if missing:
         raise ValueError(f"SWEEP is missing {sorted(missing)}")
+    if "adam" not in sweep and "optimizers" not in sweep:
+        raise ValueError("SWEEP needs 'adam' or 'optimizers'")
     for key in required - {"run_tabpfn"}:
         if not isinstance(sweep[key], (list, tuple)) or len(sweep[key]) == 0:
             raise ValueError(f"SWEEP['{key}'] must be a non-empty list")
-    for adam in sweep["adam"]:
-        if not {"lr", "num_epochs"} <= set(adam):
-            raise ValueError("each SWEEP['adam'] entry needs 'lr' and 'num_epochs'")
+    for opt in _optimizers(sweep):
+        if opt["name"] not in OPTIMIZER_NAMES:
+            raise ValueError(f"unknown optimizer {opt['name']!r}; expected one of {OPTIMIZER_NAMES}")
+        if opt["name"] == "adam" and not {"lr", "num_epochs"} <= set(opt):
+            raise ValueError("each Adam entry needs 'lr' and 'num_epochs'")
     for es in sweep["early_stopping"]:
         if es is None:
             continue
@@ -348,25 +503,45 @@ def _validate_sweep(sweep):
                              "or must be None to disable it")
 
 
+def _lbfgs_kwargs(opt):
+    return {k: opt.get(k, v) for k, v in LBFGS_DEFAULTS.items()}
+
+
+# SWEEP["optimizers"] takes dicts such as {"name": "adam", "lr": 0.01, "num_epochs": 2000}
+# or {"name": "lbfgs"} (LBFGS_DEFAULTS, any key overridable).
+# Without it, the SWEEP["adam"] entries are used, as in the original run scripts.
+def _optimizers(sweep):
+    if "optimizers" in sweep:
+        return [dict(o) for o in sweep["optimizers"]]
+    return [{"name": "adam", **a} for a in sweep["adam"]]
+
+
 def _fit_configs(sweep):
-    return [
-        {"kernel": k, "alpha_epsilon": a, "num_inits": ni,
-         "adam": adam, "early_stopping": es}
-        for k, a, ni, adam, es in itertools.product(
+    configs = []
+    for k, a, ni, opt, es in itertools.product(
             sweep["kernels"], sweep["alpha_epsilon"], sweep["num_inits"],
-            sweep["adam"], sweep["early_stopping"])
-    ]
+            _optimizers(sweep), sweep["early_stopping"]):
+        if opt["name"] != "adam":
+            es = None  # not used by L-BFGS
+        cfg = {"kernel": k, "alpha_epsilon": a, "num_inits": ni,
+               "optimizer": opt, "early_stopping": es}
+        if cfg not in configs:
+            configs.append(cfg)
+    return configs
 
 
 def _config_row(fit_cfg, n_mc):
     es = fit_cfg["early_stopping"] or {}
+    opt = fit_cfg["optimizer"]
+    is_adam = opt["name"] == "adam"
     return {
+        "optimizer": opt["name"],
         "kernel": fit_cfg["kernel"],
         "alpha_epsilon": fit_cfg["alpha_epsilon"],
         "num_inits": fit_cfg["num_inits"],
         "num_mc_samples": n_mc,
-        "adam_lr": fit_cfg["adam"]["lr"],
-        "adam_epochs": fit_cfg["adam"]["num_epochs"],
+        "adam_lr": opt["lr"] if is_adam else float("nan"),
+        "adam_epochs": opt["num_epochs"] if is_adam else float("nan"),
         "val_fraction": es.get("val_fraction", 0.0),
         "val_patience": es.get("patience", float("nan")),
         "val_check_every": es.get("check_every", float("nan")),
@@ -392,6 +567,17 @@ def _seed_data(spec, seed, loaded, train_sizes, val_fraction):
     return X, y, X[idx_cand], y[idx_cand], pools
 
 
+# Optional columns: TabPFN rows and older raw files leave them empty
+def _mean_std(grp, col):
+    if col not in grp:
+        return {f"{col}_mean": float("nan"), f"{col}_std": float("nan")}
+    return {f"{col}_mean": grp[col].mean(), f"{col}_std": grp[col].std()}
+
+
+def _total(grp, col):
+    return grp[col].sum(min_count=1) if col in grp else float("nan")
+
+
 # Write the results CSV and seed-aggregated summary
 def save_results(rows, dataset_name, output_dir):
     os.makedirs(output_dir, exist_ok=True)
@@ -414,6 +600,14 @@ def save_results(rows, dataset_name, output_dir):
             "accuracy_std": grp["accuracy"].std(),
             "ece_mean": grp["ece"].mean(),
             "ece_std": grp["ece"].std(),
+            **_mean_std(grp, "test_mnll"),
+            **_mean_std(grp, "train_mnll"),
+            **_mean_std(grp, "train_accuracy"),
+            **_mean_std(grp, "restart_loss_spread"),
+            **_mean_std(grp, "pe_power"),
+            "n_inits_failed_total": _total(grp, "n_inits_failed"),
+            "n_inits_far_from_best_total": _total(grp, "n_inits_far_from_best"),
+            "n_lbfgs_abnormal_total": _total(grp, "n_lbfgs_abnormal"),
             "train_time_mean": grp["train_time"].mean(),
             "train_time_std": grp["train_time"].std(),
             "stopped_epoch_mean": grp["stopped_epoch"].dropna().mean(),
@@ -446,6 +640,9 @@ def run_sweep(spec, sweep, loader_cfg=None):
 
     max_val_fraction = max(
         (es or {}).get("val_fraction", 0.0) for es in sweep["early_stopping"])
+    # Keep the validation reserve out of train and test even when no config uses
+    # early stopping, so the test set matches runs that did use it.
+    max_val_fraction = max(max_val_fraction, sweep.get("reserve_val_fraction", 0.0))
 
     rows = []
     for seed in sweep["seeds"]:
@@ -465,7 +662,8 @@ def run_sweep(spec, sweep, loader_cfg=None):
                     idx_train, idx_universe, n, val_fraction, seed,
                     dataset_name=spec.name)
 
-                desc = (f"  N={n:4d}  kernel={fit_cfg['kernel']}  "
+                desc = (f"  N={n:4d}  opt={fit_cfg['optimizer']['name']}  "
+                        f"kernel={fit_cfg['kernel']}  "
                         f"alpha={fit_cfg['alpha_epsilon']}  "
                         f"inits={fit_cfg['num_inits']}  seed={seed}")
                 print(desc, end=" ... ", flush=True)
@@ -477,9 +675,10 @@ def run_sweep(spec, sweep, loader_cfg=None):
                         kernel=fit_cfg["kernel"],
                         alpha_epsilon=fit_cfg["alpha_epsilon"],
                         num_inits=fit_cfg["num_inits"],
-                        adam=fit_cfg["adam"],
+                        optimizer=fit_cfg["optimizer"],
                         early_stopping=es,
                         mc_sample_values=mc_values,
+                        restart_metrics=sweep.get("restart_metrics", False),
                     )
                     stop_str = (f"  stopped@{out['stopped_epoch']}"
                                 if out["stopped_epoch"] else "")
@@ -492,10 +691,12 @@ def run_sweep(spec, sweep, loader_cfg=None):
                             **_config_row(fit_cfg, n_mc),
                             "seed": seed, "train_size": n,
                             "loss": out["loss"],
-                            "accuracy": out["scores"][n_mc]["accuracy"],
-                            "ece": out["scores"][n_mc]["ece"],
+                            **out["scores"][n_mc],
                             "train_time": out["train_time"],
                             "stopped_epoch": out["stopped_epoch"],
+                            "pe_power": out["pe_power"],
+                            **{k: out[k] for k in RESTART_COLUMNS},
+                            **{k: out[k] for k in RESTART_TEST_COLUMNS if k in out},
                         })
                 # A failed config must not end the sweep.
                 except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
@@ -509,6 +710,7 @@ def run_sweep(spec, sweep, loader_cfg=None):
                             "loss": float("nan"), "accuracy": float("nan"),
                             "ece": float("nan"), "train_time": float("nan"),
                             "stopped_epoch": None,
+                            "n_inits_failed": fit_cfg["num_inits"],
                         })
 
             if sweep["run_tabpfn"] and TABPFN_AVAILABLE:
@@ -526,7 +728,7 @@ def run_sweep(spec, sweep, loader_cfg=None):
                         # A failed baseline must not end the sweep.
                         except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
                             res = {"accuracy": float("nan"), "ece": float("nan"),
-                                   "train_time": float("nan")}
+                                   "test_mnll": float("nan"), "train_time": float("nan")}
                             print(f"FAILED: {e}")
                             traceback.print_exc()
                         tabpfn_cache[(n, vkey)] = res
@@ -537,6 +739,7 @@ def run_sweep(spec, sweep, loader_cfg=None):
                         "seed": seed, "train_size": n,
                         "loss": float("nan"),
                         "accuracy": res["accuracy"], "ece": res["ece"],
+                        "test_mnll": res["test_mnll"],
                         "train_time": res["train_time"], "stopped_epoch": None,
                     })
 
